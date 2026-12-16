@@ -1,11 +1,5 @@
 <div align="center">
-  <table>
-    <tr>
-      <td bgcolor="#FFFFFF" align="center" width="140">
-        <img src="assets/images/logo/logo.png" alt="Sefer Logo" width="140" />
-      </td>
-    </tr>
-  </table>
+  <img src="assets/images/logo/logo_white_bg.png" alt="Sefer Logo" width="160" />
 
   <h1>Sefer</h1>
   <p><em>Your travel passport, reimagined.</em></p>
