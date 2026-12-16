@@ -1,7 +1,11 @@
 <div align="center">
-  <div style="display:inline-block; background:#FFFFFF; padding:24px 32px; border:1px solid #E0DDD5; border-radius:16px;">
-    <img src="assets/images/logo/logo.png" alt="Sefer Logo" width="140" />
-  </div>
+  <table>
+    <tr>
+      <td bgcolor="#FFFFFF" align="center" width="140">
+        <img src="assets/images/logo/logo.png" alt="Sefer Logo" width="140" />
+      </td>
+    </tr>
+  </table>
 
   <h1>Sefer</h1>
   <p><em>Your travel passport, reimagined.</em></p>
