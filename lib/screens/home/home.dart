@@ -20,20 +20,29 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _mode = 1; // 0 = Explore, 1 = Me
+  static const _mePageSize = 10;
+  int _mode = 0; // 0 = Explore, 1 = Me
+  int _meLimit = _mePageSize;
   final _scrollCtrl = ScrollController();
 
   @override
   void initState() {
     super.initState();
     CloudStampService.instance.fetchExplore();
-    _scrollCtrl.addListener(() {
-      if (_mode == 0 &&
-          _scrollCtrl.position.pixels >=
-              _scrollCtrl.position.maxScrollExtent - 300) {
-        CloudStampService.instance.fetchMoreExplore();
-      }
-    });
+    _scrollCtrl.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) return;
+    if (_scrollCtrl.position.pixels <
+        _scrollCtrl.position.maxScrollExtent - 300) {
+      return;
+    }
+    if (_mode == 0) {
+      CloudStampService.instance.fetchMoreExplore();
+    } else if (_meLimit < StampStore.posts.value.length) {
+      setState(() => _meLimit += _mePageSize);
+    }
   }
 
   @override
@@ -45,38 +54,17 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openDetail(StampPost post) {
     context.push(
       '/stamp/${post.id}',
-      extra: {
-        'stamp_id': post.id,
-        'image_path': post.imagePath,
-        'subject': post.subject.isNotEmpty
-            ? post.subject
-            : _extractLocation(post.rawDescription),
-        'country': post.country,
-        'year': post.year.isNotEmpty ? post.year : '${post.createdAt.year}',
-        'condition': 'Fine',
-        'copies_count': 1,
-        'rarity_tier': 'Common',
-        'rarity_score': 50,
-        'style_id': post.styleId,
-        'texture_id': post.textureId,
-        'denomination': '${post.val}',
-        'colors': post.colors,
-        'raw_description': post.rawDescription,
-      },
+      extra: post.toDetailExtra(
+        isExplore: _mode == 0,
+        fallbackSubject: StampPost.extractSettingLocation(post.rawDescription),
+      ),
     );
   }
 
-  String _extractLocation(String? raw) {
-    if (raw == null) return 'On-device';
-    for (final line in raw.split('\n')) {
-      final trimmed = line.trim();
-      if (trimmed.startsWith('setting:')) {
-        final rest = trimmed.substring('setting:'.length).trim();
-        final first = rest.split('(').first.trim();
-        if (first.isNotEmpty) return first;
-      }
-    }
-    return 'On-device';
+  void _toggleLike(StampPost post) {
+    HapticFeedback.lightImpact();
+    CloudStampService.instance.toggleLikeForPost(post);
+    if (mounted) setState(() {});
   }
 
   @override
@@ -106,7 +94,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final entry in [(0, 'Explore'), (1, 'Me')])
+              for (final entry in [(0, 'Explore'), (1, 'Myself')])
                 GestureDetector(
                   onTap: () => setState(() => _mode = entry.$1),
                   child: AnimatedContainer(
@@ -158,7 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ValueListenableBuilder<List<StampPost>>(
             valueListenable: StampStore.posts,
             builder: (context, posts, _) {
-              if (posts.isEmpty) {
+              if (_mode == 1 && posts.isEmpty) {
                 return Center(
                   child: Padding(
                     padding: const EdgeInsets.all(32),
@@ -231,76 +219,67 @@ class _HomeScreenState extends State<HomeScreen> {
                           ? b.createdAt.compareTo(a.createdAt)
                           : b.val.compareTo(a.val),
                     );
+                  final visiblePosts = _mode == 1
+                      ? sortedPosts.take(_meLimit).toList()
+                      : sortedPosts;
 
-                  return RefreshIndicator(
-                    color: _accColor,
-                    backgroundColor: _cellColor,
-                    onRefresh: () async {
-                      await StampStore.loadFromDb();
-                      await CloudStampService.instance.fetchExplore(
-                        forceRefresh: true,
+                  return ValueListenableBuilder<bool>(
+                    valueListenable:
+                        CloudStampService.instance.isLoadingMoreExplore,
+                    builder: (context, loadingMore, _) {
+                      final showShimmers = _mode == 0 && loadingMore;
+                      return RefreshIndicator(
+                        color: _accColor,
+                        backgroundColor: _cellColor,
+                        onRefresh: () async {
+                          if (_mode == 1) {
+                            setState(() => _meLimit = _mePageSize);
+                          }
+                          await StampStore.loadFromDb();
+                          await CloudStampService.instance.fetchExplore(
+                            forceRefresh: true,
+                          );
+                        },
+                        child: GridView.builder(
+                          controller: _scrollCtrl,
+                          padding: const EdgeInsets.only(bottom: 108),
+                          gridDelegate: kStampGridDelegate,
+                          itemCount:
+                              visiblePosts.length + (showShimmers ? 2 : 0),
+                          itemBuilder: (context, i) {
+                            if (i >= visiblePosts.length) {
+                              return StampGridShimmerCard(index: i);
+                            }
+                            final post = visiblePosts[i];
+                            final year = post.year.isNotEmpty
+                                ? post.year
+                                : '${post.createdAt.year}';
+                            final title = post.subject.isNotEmpty
+                                ? '${post.subject} ($year)'
+                                : 'Stamp #${post.id} (${post.createdAt.year})';
+
+                            return StampGridCard(
+                              index: i,
+                              title: title,
+                              imagePath: post.imagePath,
+                              stampTitle: post.subject.isNotEmpty
+                                  ? post.subject
+                                  : 'STAMP #${post.id}',
+                              country: post.country,
+                              year: year,
+                              secondary: '${post.val}',
+                              styleId: post.styleId,
+                              textureId: post.textureId,
+                              liked: post.liked,
+                              likeCount: post.likeCount,
+                              onTap: () => _openDetail(post),
+                              onDoubleTap: () => _toggleLike(post),
+                              onLikeTap: () => _toggleLike(post),
+                            );
+                          },
+                        ),
                       );
                     },
-                    child: GridView.builder(
-                      controller: _scrollCtrl,
-                      padding: const EdgeInsets.only(bottom: 108),
-                      gridDelegate: kStampGridDelegate,
-                      itemCount: sortedPosts.length,
-                      itemBuilder: (context, i) {
-                        final post = sortedPosts[i];
-                        final year = post.year.isNotEmpty
-                            ? post.year
-                            : '${post.createdAt.year}';
-                        final title = post.subject.isNotEmpty
-                            ? '${post.subject} ($year)'
-                            : 'Stamp #${post.id} (${post.createdAt.year})';
-
-                        return StampGridCard(
-                          index: i,
-                          title: title,
-                          imagePath: post.imagePath,
-                          stampTitle: post.subject.isNotEmpty
-                              ? post.subject
-                              : 'STAMP #${post.id}',
-                          country: post.country,
-                          year: year,
-                          secondary: '${post.val}',
-                          styleId: post.styleId,
-                          textureId: post.textureId,
-                          liked: post.liked,
-                          likeCount: post.likeCount,
-                          onTap: () => _openDetail(post),
-                          onDoubleTap: () {
-                            HapticFeedback.lightImpact();
-                            setState(() {
-                              post.liked = !post.liked;
-                              post.likeCount =
-                                  (post.likeCount + (post.liked ? 1 : -1))
-                                      .clamp(0, 999999);
-                            });
-                            StampStore.update();
-                            CloudStampService.instance.toggleLike(
-                              post.id,
-                              post.liked,
-                            );
-                          },
-                          onLikeTap: () {
-                            HapticFeedback.lightImpact();
-                            setState(() {
-                              post.liked = !post.liked;
-                              post.likeCount =
-                                  (post.likeCount + (post.liked ? 1 : -1))
-                                      .clamp(0, 999999);
-                            });
-                            StampStore.update();
-                            CloudStampService.instance.toggleLike(
-                              post.id,
-                              post.liked,
-                            );
-                          },
-                        );
-                      },
-                    ),
                   );
                 },
               );

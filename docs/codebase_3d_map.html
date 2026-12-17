@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sefer — Three.js 3D Codebase Mind Map</title>
+  <style>
+    :root {
+      --paper: #F7F6F2;
+      --ink: #1A1A1A;
+      --line: #E0DDD5;
+      --card: #FFFFFF;
+      --accent: #E67E22;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--paper);
+      color: var(--ink);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 20px;
+      background: var(--card);
+      border-bottom: 1px solid var(--line);
+      gap: 12px;
+      z-index: 10;
+    }
+    .brand {
+      font-family: Georgia, serif;
+      font-style: italic;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    input[type="search"] {
+      padding: 7px 12px;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      font-size: 13px;
+      width: 220px;
+      outline: none;
+    }
+    .pill {
+      padding: 6px 12px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pill.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .workspace { flex: 1; display: flex; position: relative; overflow: hidden; }
+    #canvas-wrap { flex: 1; position: relative; overflow: hidden; }
+    canvas { display: block; width: 100%; height: 100%; }
+    aside {
+      width: 410px;
+      max-width: 45vw;
+      background: var(--card);
+      border-left: 1px solid var(--line);
+      padding: 20px;
+      overflow-y: auto;
+      z-index: 10;
+    }
+    aside h2 { font-family: Georgia, serif; font-style: italic; font-size: 22px; margin-bottom: 4px; }
+    .path { font-family: monospace; font-size: 11.5px; color: rgba(26,26,26,0.6); margin-bottom: 14px; word-break: break-all; }
+    .section-title {
+      font-size: 10px;
+      letter-spacing: 1.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: rgba(26,26,26,0.5);
+      margin: 16px 0 6px;
+    }
+    .box { padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); font-size: 13px; line-height: 1.45; }
+    .flow-box { padding: 10px 12px; background: #1A1A1A; color: #F7F6F2; font-family: monospace; font-size: 11.5px; line-height: 1.55; }
+    ul { padding-left: 18px; font-size: 12.5px; line-height: 1.5; }
+    li { margin-bottom: 6px; }
+    .fn-name { font-family: monospace; font-weight: 700; color: var(--ink); }
+    .conn-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .conn-chip {
+      padding: 4px 8px;
+      font-size: 11px;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      cursor: pointer;
+    }
+    .conn-chip:hover { border-color: var(--ink); background: #fff; }
+    .hint {
+      position: absolute;
+      left: 16px;
+      bottom: 14px;
+      font-size: 11.5px;
+      color: rgba(26,26,26,0.65);
+      background: rgba(255,255,255,0.9);
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      pointer-events: none;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <div class="brand">Sefer · Three.js 3D Codebase Mind Map</div>
+    <div class="controls">
+      <input id="search" type="search" placeholder="Filter files or functions..." />
+      <button class="pill active" data-layer="all">All</button>
+      <button class="pill" data-layer="core">Core & DB</button>
+      <button class="pill" data-layer="screens">Screens</button>
+      <button class="pill" data-layer="widgets">Widgets</button>
+      <button class="pill" data-layer="android">Android</button>
+      <button class="pill" data-layer="assets">Assets</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <div id="canvas-wrap">
+      <div class="hint">Left-drag: Orbit 3D · Right-drag: Pan · Scroll: Zoom · Click any 3D node to inspect</div>
+    </div>
+    <aside id="inspector">
+      <h2 id="ins-title">Select a node</h2>
+      <div class="path" id="ins-path">Click any 3D sphere to inspect how it works, its data/hashing flow, and its functions.</div>
+      <div class="section-title">How It Works</div>
+      <div class="box" id="ins-how">—</div>
+      <div class="section-title">Real-Time Data & Hashing Flow</div>
+      <div class="flow-box" id="ins-flow">—</div>
+      <div class="section-title">Main & Sub Connections (Outgoing)</div>
+      <div class="conn-list" id="ins-out"></div>
+      <div class="section-title">Used By (Incoming)</div>
+      <div class="conn-list" id="ins-in"></div>
+      <div class="section-title">Functions & What Each Does</div>
+      <ul id="ins-fns"></ul>
+      <div class="section-title">Audited Edge Cases & Fixes</div>
+      <ul id="ins-edge"></ul>
+    </aside>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const LAYER_COLOR = {
+      core: 0x1A1A1A,
+      screens: 0x2D6A9F,
+      widgets: 0xE67E22,
+      android: 0x2E7D4F,
+      assets: 0x8C6D23,
+    };
+
+    const DATA = [
+      { id: 'main', layer: 'core', name: 'main.dart', path: 'lib/main.dart', how: 'App entry point: initializes Supabase, auth listener, StampStore, and GoRouter.', flow: 'Supabase.init -> onAuthStateChange -> StampDb.resetForUserSwitch() -> StampStore.loadFromDb() -> GoRouter', to: ['splash', 'onboarding', 'login', 'permission', 'user_info', 'all_set', 'home', 'collection', 'calendar', 'map', 'profile', 'profile_collections', 'search', 'stamp_cam', 'review', 'stamp_detail', 'stamp_db', 'cloud_stamp_service'], fns: [['main()', 'Initializes Supabase, auth listener, StampStore, and runs MyApp'], ['_tabSlidePage()', 'Directional horizontal slide transition for ShellRoute tabs'], ['_slidePage()', 'Right-to-left slide transition for pushed routes'], ['MyApp.build()', 'Configures MaterialApp.router with #F7F6F2 theme']], edge: ['Auth listener wrapped in try/catch'] },
+      { id: 'stamp_post', layer: 'core', name: 'stamp_post.dart', path: 'lib/models/stamp_post.dart', how: 'StampPost model, keyword category inference, and StampStore ValueNotifier.', flow: 'SQLite row -> StampPost -> toDetailExtra() -> StampDetailScreen', to: ['stamp_db'], fns: [['inferCategoryFromDescription()', 'Scores 16 categories by keyword frequency'], ['extractSettingLocation()', 'Parses setting: line from AI description'], ['toDetailExtra()', 'Builds canonical /stamp/:id route payload'], ['StampStore.loadFromDb()', 'Loads user stamps from SQLite (clears if empty)'], ['StampStore.add()', 'Prepends stamp and persists to StampDb']], edge: ['Clears posts.value when DB is empty'] },
+      { id: 'stamp_db', layer: 'core', name: 'stamp_db.dart', path: 'lib/db/stamp_db.dart', how: 'Per-user SQLite DB (stamps, embeddings, user_profile, FTS5) + Supabase profile sync.', flow: 'Float32 embedding -> quantizeInt8() -> SQLite BLOB | pHash hex -> hamming() <= 8 -> 3-band similarity', to: ['rarity_service'], fns: [['database', 'Opens per-user SQLite DB'], ['getUserProfile()', 'Reads local user_profile or Supabase metadata'], ['isUsernameAvailable()', 'Checks Supabase profiles excluding current user'], ['saveUserProfile()', 'Saves local profile, uploads 512x512 avatar, upserts Supabase'], ['findSimilarStamps()', '3-band pHash + int8 cosine similarity search'], ['saveNewStamp()', 'Persists stamp, embedding, and rarity'], ['searchStamps()', 'FTS5 / LIKE local search']], edge: ['Excludes current user in username check', 'Cache-busting avatar URLs'] },
+      { id: 'cloud_stamp_service', layer: 'core', name: 'cloud_stamp_service.dart', path: 'lib/services/cloud_stamp_service.dart', how: 'Explore pagination, per-user 30-min cache, public profiles, and unified likes.', flow: 'stamps (keyset cursor) -> SharedPreferences (30m TTL) -> explorePosts | stamp_likes -> trg_sync_stamp_likes_count', to: ['stamp_post'], fns: [['signUp() / signIn() / signOut()', 'Supabase auth & cache clearing'], ['fetchExplore() / fetchMoreExplore()', 'Paginated public stamps with per-user disk cache'], ['uploadStamp()', 'Uploads compressed image to Storage & inserts stamps row'], ['fetchPublicProfile()', 'Cached lookup of public collector profile'], ['syncMyLikeCounts()', 'Syncs self stamp like counts & liked IDs'], ['toggleLikeForPost()', 'Unified optimistic like/unlike across Explore & Myself']], edge: ['Per-user Explore cache', 'Removed redundant client likes_count update'] },
+      { id: 'rarity_service', layer: 'core', name: 'rarity_service.dart', path: 'lib/services/rarity_service.dart', how: 'Weighted philatelic rarity calculator.', flow: '0.45*catalog + 0.15*age + 0.15*condition + 0.25*variant -> RarityResult', to: [], fns: [['catalogScore()', 'Logarithmic print-run rarity'], ['ageScore()', 'Age-based score'], ['conditionScore() / variantScore()', 'Trimmed case-insensitive lookup'], ['compute()', 'Returns RarityResult']], edge: ['Trimmed condition & variant strings'] },
+
+      { id: 'sefer_ui', layer: 'widgets', name: 'sefer_ui.dart', path: 'lib/widget/sefer_ui/sefer_ui.dart', how: 'Shared SeferShimmer, SeferAvatar, and StampStatsBar.', flow: 'Shared UI primitives -> consumed by Profile, ProfileCollections, AllSet, StampDetail, StampGrid', to: [], fns: [['SeferShimmer', 'Reusable animated gradient skeleton'], ['SeferAvatar', 'Square editorial avatar with error fallback'], ['StampStatsBar', '4-column stats bar (Total/Unique/Duplicates/Likes)']], edge: ['Consolidated duplicate UI across 5 screens'] },
+      { id: 'textured_stamp', layer: 'widgets', name: 'textured_stamp.dart', path: 'lib/widget/textured_stamp/textured_stamp.dart', how: 'Perforated stamp with GLSL shader, paper textures, and _NetworkStampGate shimmer.', flow: 'NetworkImage.resolve() -> SeferShimmer (perforated) -> stamp_paper.frag + TexturedStamp', to: ['sefer_ui', 'stamp_paper_frag'], fns: [['stampStyleById() / stampTextureById()', 'Style & texture registries'], ['TexturedStamp.build()', 'Renders perforated stamp with shader & image'], ['_NetworkStampGate', 'Pre-resolves network image and shows perforated SeferShimmer'], ['_StampTexturePainter', 'Paints shader & procedural paper grain']], edge: ['Added errorBuilder to Image.asset/file', 'Fixed shader shouldRepaint'] },
+      { id: 'stamp_grid', layer: 'widgets', name: 'stamp_grid.dart', path: 'lib/widget/stamp_grid/stamp_grid.dart', how: '2-column StampGridCard and StampGridShimmerCard.', flow: 'StampPost -> StampGridCard -> TexturedStamp + Like counter', to: ['textured_stamp', 'sefer_ui'], fns: [['StampGridCard', 'Press-scale card with TexturedStamp & optional like counter'], ['StampGridShimmerCard', 'Skeleton card using SeferShimmer']], edge: ['Fixed double-tap vs onTapUp conflict'] },
+      { id: 'avatar_crop_dialog', layer: 'widgets', name: 'avatar_crop_dialog.dart', path: 'lib/widget/avatar_crop_dialog/avatar_crop_dialog.dart', how: '1:1 grid cropper exporting 512x512 compressed to <=22 KB.', flow: 'Gallery Image -> 1:1 RepaintBoundary (512x512 PNG) -> compressImage(q=40/22) -> <=22KB JPEG', to: ['main_activity'], fns: [['pickCropAndCompressAvatar()', 'Picks, crops, compresses, and cleans temp files'], ['AvatarCropDialog._save512()', 'Rasterizes RepaintBoundary at 512x512'], ['_CropGridPainter.paint()', 'Draws 1/3 & 2/3 grid lines']], edge: ['Resets _saving on null', 'Cleans temp files'] },
+      { id: 'floating_nav_bar', layer: 'widgets', name: 'floating_nav_bar.dart', path: 'lib/widget/floating_nav_bar/floating_nav_bar.dart', how: 'Floating pill nav bar + StampCam button.', flow: 'GoRouterState.uri.path -> AnimatedPositioned pill -> context.go(tab)', to: ['home', 'collection', 'calendar', 'map', 'stamp_cam'], fns: [['FloatingNavBar.build()', 'Positions pill bar & camera button'], ['_NavPillItem', 'Press-scale & haptic tab item']], edge: ['Fixed width on <320px screens'] },
+
+      { id: 'splash', layer: 'screens', name: 'splash.dart', path: 'lib/screens/splash/splash.dart', how: '1.8s stamp animation + route resolution.', flow: 'SharedPreferences(onboarding_done) + Supabase.currentSession + Permissions -> Route', to: ['onboarding', 'login', 'permission', 'home'], fns: [['_run()', 'Awaits animation + _resolveRoute'], ['_resolveRoute()', 'Routes to /onboarding, /login, /permission, or /home'], ['_StampPainter', 'Draws animated stamp emblem']], edge: ['Removed unused _tagline'] },
+      { id: 'onboarding', layer: 'screens', name: 'onboarding.dart', path: 'lib/screens/onboarding/onboarding.dart', how: '5-screen animated editorial tour with haptics.', flow: '5-page PageView -> SharedPreferences.setBool(onboarding_done, true) -> /login', to: ['textured_stamp', 'mock_assets', 'login'], fns: [['_finish()', 'Saves onboarding_done = true and goes to /login'], ['_next()', 'Advances PageView or finishes']], edge: ['Persists onboarding_done'] },
+      { id: 'login', layer: 'screens', name: 'login.dart', path: 'lib/screens/login/login.dart', how: 'Grid Sign In / Sign Up with 3D flipping stamp.', flow: 'Email + Password -> CloudStampService.signIn/signUp -> /permission', to: ['cloud_stamp_service', 'textured_stamp', 'logo_asset', 'mock_assets', 'permission'], fns: [['_submit()', 'Signs in or signs up via CloudStampService'], ['_FlipStamp', 'Periodic 3D Y-axis flip with motion blur'], ['_FloatingLogo3D', 'Scale/opacity pulse for logo.png']], edge: ['Routes to /permission'] },
+      { id: 'permission', layer: 'screens', name: 'permission.dart', path: 'lib/screens/permission/permission.dart', how: 'Requests Camera, Photos, Location permissions.', flow: 'Permission.camera/photos/location.request() -> /home or /user-info', to: ['home', 'user_info'], fns: [['_checkStatus()', 'Checks OS permission states'], ['_requestAll()', 'Requests all permissions']], edge: ['No openAppSettings() fallback'] },
+      { id: 'user_info', layer: 'screens', name: 'user_info.dart', path: 'lib/screens/user_info/user_info.dart', how: '4-page PageView: discovery, avatar+name+username, age, gender.', flow: 'Username (500ms debounce) -> isUsernameAvailable() | Avatar -> 512x512 -> StampDb.saveUserProfile()', to: ['avatar_crop_dialog', 'stamp_db', 'all_set'], fns: [['_onUsernameChanged()', '500ms debounced availability check'], ['_pickAndCropAvatar()', 'Calls pickCropAndCompressAvatar'], ['_next()', 'Validates & saves profile to SQLite + Supabase']], edge: ['Locked swipe bypass', 'Removed duplicate _AvatarCropDialog'] },
+      { id: 'all_set', layer: 'screens', name: 'all_set.dart', path: 'lib/screens/all_set/all_set.dart', how: 'Passport issued card & staggered readiness checklist.', flow: 'StampDb.getUserProfile() -> SeferAvatar + 3-row staggered animation -> /home', to: ['stamp_db', 'sefer_ui', 'home'], fns: [['AllSetScreenState.build()', 'Renders passport card, animated checklist, and Start Exploring']], edge: ['Cached _profileFuture'] },
+      { id: 'home', layer: 'screens', name: 'home.dart', path: 'lib/screens/home/home.dart', how: 'Explore & Myself stamp feed with pagination.', flow: 'Explore (cloudPosts) / Myself (StampStore.posts) -> StampGridCard -> toDetailExtra()', to: ['cloud_stamp_service', 'stamp_post', 'stamp_grid', 'stamp_detail', 'search', 'profile'], fns: [['_onScroll()', 'Triggers fetchMoreExplore or increments _meLimit'], ['_openDetail()', 'Pushes /stamp/:id with post.toDetailExtra'], ['_toggleLike()', 'Calls CloudStampService.toggleLikeForPost']], edge: ['Fixed empty local posts blocking Explore'] },
+      { id: 'collection', layer: 'screens', name: 'collection.dart', path: 'lib/screens/collection/collection.dart', how: '2-column grid of 17 category folder pockets.', flow: 'StampDb.getCollectionPage(All) -> group by category -> /collection/:filter', to: ['stamp_db', 'textured_stamp', 'collection_detail'], fns: [['_loadCounts()', 'Groups local stamps by category']], edge: ['Loads in initState()'] },
+      { id: 'collection_detail', layer: 'screens', name: 'collection_detail.dart', path: 'lib/screens/collection/collection_detail.dart', how: 'Filtered 2-column StampGridCard list.', flow: 'StampDb.getCollectionPage(filter) -> StampGridCard -> /stamp/:id', to: ['stamp_db', 'stamp_grid', 'stamp_detail'], fns: [['_load()', 'Loads category or special-filter stamps from StampDb']], edge: ['Removed redundant double query'] },
+      { id: 'calendar', layer: 'screens', name: 'calendar.dart', path: 'lib/screens/calendar/calendar.dart', how: 'Monthly stamp calendar & interactive globe empty state.', flow: 'StampStore.posts -> group by YYYY-MM-DD -> StampGridCard', to: ['stamp_post', 'stamp_grid', 'textured_stamp', 'stamp_detail', 'stamp_cam'], fns: [['_showStampModal()', 'Pushes /stamp/:id with post.toDetailExtra'], ['_AnimatedGlobeEmpty', 'Interactive rotating globe empty state']], edge: ['Fixed invisible white-on-cream grid lines'] },
+      { id: 'map', layer: 'screens', name: 'map.dart', path: 'lib/screens/map/map.dart', how: '3D MapLibre map with projected stamp markers.', flow: 'lat/lng -> MapLibre.toScreenLocation() -> projected TexturedStamp markers', to: ['stamp_db', 'cloud_stamp_service', 'textured_stamp', 'stamp_grid', 'stamp_detail'], fns: [['_onControllerChanged()', 'Projects lat/lng to screen coordinates'], ['_switchMapMode()', 'Switches Nearby/Myself'], ['_flyToStamp()', 'Animates camera to selected stamp']], edge: ['Fixed dispose() listener leak'] },
+      { id: 'search', layer: 'screens', name: 'search.dart', path: 'lib/screens/search/search.dart', how: 'Debounced text + visual photo search on public stamps.', flow: 'Text (350ms debounce) -> Supabase ilike | Photo -> describeImage -> keyword ilike', to: ['stamp_grid', 'textured_stamp', 'stamp_detail', 'main_activity'], fns: [['_searchText()', 'Queries public stamps in Supabase'], ['_searchByPhoto()', 'Runs native describeImage and queries public stamps']], edge: ['Added 350ms debounce', 'Fixed denomination display'] },
+      { id: 'stamp_cam', layer: 'screens', name: 'stamp_cam.dart', path: 'lib/screens/stamp_cam/stamp_cam.dart', how: 'Camera viewfinder, 3D style stack, and AI capture.', flow: 'Camera/Gallery -> compressImage -> analyzeStamp (pHash + embedding) -> findSimilarStamps -> /review', to: ['main_activity', 'stamp_db', 'textured_stamp', 'review'], fns: [['_cutFromCamera() / _pickPhoto()', 'Captures & animates stamp punch'], ['_describeStamp()', 'Runs native analyzeStamp + similarity check']], edge: ['Removed unused dart:typed_data'] },
+      { id: 'review', layer: 'screens', name: 'review.dart', path: 'lib/screens/review/review.dart', how: '3D stamp preview, texture filmstrip, and save/upload.', flow: 'ReviewArgs -> RarityService.compute() -> StampDb.saveNewStamp() -> CloudStampService.uploadStamp()', to: ['stamp_db', 'cloud_stamp_service', 'rarity_service', 'textured_stamp', 'home'], fns: [['_saveAsNew()', 'Saves to StampDb, updates StampStore, uploads if public'], ['_TextureFilmstrip', '3D spring-physics texture picker']], edge: ['Checks duplicate matches'] },
+      { id: 'stamp_detail', layer: 'screens', name: 'stamp_detail.dart', path: 'lib/screens/stamp_detail/stamp_detail.dart', how: 'Collector card, 3D stamp, metadata grid, and like button.', flow: 'extra(user_id) -> fetchPublicProfile() / getUserProfile() -> SeferAvatar | toggleLike()', to: ['cloud_stamp_service', 'stamp_db', 'sefer_ui', 'textured_stamp', 'profile_collections'], fns: [['_loadProfile()', 'Fetches uploader or self profile'], ['build()', 'Renders detail layout with SeferAvatar & unified toggleLike']], edge: ['Initialized likes from widget.data', 'Removed dead _showAllInfoDialog'] },
+      { id: 'profile', layer: 'screens', name: 'profile.dart', path: 'lib/screens/profile/profile.dart', how: 'Profile header, stats bar, and Posts | Settings tabs.', flow: 'StampStore.posts -> StampStatsBar -> Posts Grid / Settings Tiles -> AvatarCropDialog', to: ['stamp_db', 'cloud_stamp_service', 'avatar_crop_dialog', 'sefer_ui', 'stamp_grid', 'profile_collections', 'user_info', 'onboarding', 'all_set'], fns: [['_syncAllToCloud()', 'Uploads local stamps to Supabase'], ['_exportCsv()', 'Exports collection to CSV'], ['_compressAllStamps()', 'Compresses stored stamp images']], edge: ['Removed duplicated stats/tab block'] },
+      { id: 'profile_collections', layer: 'screens', name: 'profile_collections.dart', path: 'lib/screens/profile_collections/profile_collections.dart', how: 'Self & public collector profile with stats & likes.', flow: 'isSelf ? StampStore.posts : explorePosts.where(userId) -> StampStatsBar -> StampGridCard', to: ['stamp_db', 'cloud_stamp_service', 'sefer_ui', 'stamp_grid', 'stamp_detail'], fns: [['_loadProfile()', 'Cached Future loading self or public profile'], ['_toggleLike()', 'Calls CloudStampService.toggleLikeForPost']], edge: ['Cached _profileFuture', 'Filtered by userId'] },
+
+      { id: 'main_activity', layer: 'android', name: 'MainActivity.kt', path: 'android/app/src/main/kotlin/com/example/sefer/MainActivity.kt', how: 'MethodChannel & EventChannel bridge for AI, compression, SFX, location.', flow: 'Flutter MethodChannel -> worker thread -> Tool / ImageCompressionService / StampSynth', to: ['image_compression', 'stamp_synth'], fns: [['configureFlutterEngine()', 'Registers method & event channels'], ['onDestroy()', 'Closes synth & tool safely']], edge: ['Guarded lateinit tool/synth in onDestroy'] },
+      { id: 'image_compression', layer: 'android', name: 'ImageCompressionService.kt', path: 'android/app/src/main/kotlin/com/example/sefer/ImageCompressionService.kt', how: 'OOM-safe inSampleSize downsampling + JPEG compression.', flow: 'inJustDecodeBounds -> inSampleSize -> scale <=720px -> JPEG compress -> recycle()', to: [], fns: [['compressImage()', 'Downsamples, scales <=720px, compresses JPEG, recycles']], edge: ['Removed dead DCT loop', 'Added bitmap.recycle()'] },
+      { id: 'stamp_synth', layer: 'android', name: 'StampSynth.kt', path: 'android/app/src/main/kotlin/com/example/sefer/StampSynth.kt', how: 'Procedural PCM AudioTrack SFX & Vibrator wrapper.', flow: 'Oscillator/Noise -> tanh PCM16 -> AudioTrack.MODE_STATIC', to: [], fns: [['playShutter() / playTick() / playRip()', 'Procedural AudioTrack SFX'], ['vibrate()', 'Android Vibrator wrapper']], edge: ['Rapid ticks allocate multiple AudioTracks'] },
+
+      { id: 'stamp_paper_frag', layer: 'assets', name: 'stamp_paper.frag', path: 'shaders/stamp_paper.frag', how: 'GLSL cotton-paper heightfield & Blinn-Phong lighting shader.', flow: 'uv -> paperHeight() -> normal -> Blinn-Phong -> fragColor', to: [], fns: [['hash21()', '2D hash'], ['paperHeight()', 'Cotton paper heightfield'], ['main()', 'Computes normals & lighting']], edge: [] },
+      { id: 'logo_asset', layer: 'assets', name: 'logo.png', path: 'assets/images/logo/logo.png', how: 'Sefer black-and-white perforated stamp emblem.', flow: 'Bundled PNG asset', to: [], fns: [], edge: [] },
+      { id: 'mock_assets', layer: 'assets', name: 'mock/ (20 photos)', path: 'assets/images/mock/*.jpg', how: '20 bundled 240x300 city photos for Onboarding & Login.', flow: 'Bundled JPEG assets', to: [], fns: [], edge: [] }
+    ];
+
+    const wrap = document.getElementById('canvas-wrap');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xF7F6F2);
+
+    const camera = new THREE.PerspectiveCamera(50, wrap.clientWidth / wrap.clientHeight, 0.1, 2000);
+    camera.position.set(0, 140, 420);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    wrap.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.6);
+    dirLight.position.set(120, 220, 180);
+    scene.add(dirLight);
+
+    const grid = new THREE.GridHelper(600, 24, 0xE0DDD5, 0xECEAE2);
+    grid.position.y = -130;
+    scene.add(grid);
+
+    const byId = Object.fromEntries(DATA.map(d => [d.id, d]));
+    const incoming = {};
+    DATA.forEach(d => { incoming[d.id] = []; });
+    DATA.forEach(d => d.to.forEach(t => { if (incoming[t]) incoming[t].push(d.id); }));
+
+    const nodeGroup = new THREE.Group();
+    const edgeGroup = new THREE.Group();
+    const pulseGroup = new THREE.Group();
+    scene.add(nodeGroup, edgeGroup, pulseGroup);
+
+    const meshes = [];
+    const posMap = {};
+    const edgeLines = [];
+    const pulses = [];
+
+    function makeLabelSprite(text) {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 48;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillRect(0, 6, 256, 36);
+      ctx.strokeStyle = '#E0DDD5';
+      ctx.strokeRect(0, 6, 256, 36);
+      ctx.fillStyle = '#1A1A1A';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 128, 24);
+      const tex = new THREE.CanvasTexture(c);
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+      const sp = new THREE.Sprite(mat);
+      sp.scale.set(38, 7.2, 1);
+      sp.position.y = 11;
+      return sp;
+    }
+
+    const layerY = { core: 60, widgets: 20, screens: -20, android: -65, assets: -100 };
+    const layerCount = { core: 0, widgets: 0, screens: 0, android: 0, assets: 0 };
+    const layerTotals = { core: 0, widgets: 0, screens: 0, android: 0, assets: 0 };
+    DATA.forEach(d => layerTotals[d.layer]++);
+
+    DATA.forEach(d => {
+      const idx = layerCount[d.layer]++;
+      const total = layerTotals[d.layer];
+      const angle = (idx / Math.max(1, total)) * Math.PI * 2;
+      const radius = d.layer === 'screens' ? 165 : (d.layer === 'core' ? 70 : 115);
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      const y = layerY[d.layer];
+      posMap[d.id] = new THREE.Vector3(x, y, z);
+
+      const geo = new THREE.SphereGeometry(5.5, 24, 24);
+      const mat = new THREE.MeshStandardMaterial({ color: LAYER_COLOR[d.layer], roughness: 0.4 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.copy(posMap[d.id]);
+      mesh.userData = { id: d.id, layer: d.layer };
+      mesh.add(makeLabelSprite(d.name));
+      nodeGroup.add(mesh);
+      meshes.push(mesh);
+    });
+
+    DATA.forEach(d => {
+      const p1 = posMap[d.id];
+      d.to.forEach(t => {
+        const p2 = posMap[t];
+        if (!p1 || !p2) return;
+        const geo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+        const mat = new THREE.LineBasicMaterial({ color: 0x1A1A1A, transparent: true, opacity: 0.14 });
+        const line = new THREE.Line(geo, mat);
+        line.userData = { from: d.id, to: t };
+        edgeGroup.add(line);
+        edgeLines.push(line);
+
+        const pGeo = new THREE.SphereGeometry(1.3, 8, 8);
+        const pMat = new THREE.MeshBasicMaterial({ color: 0xE67E22, transparent: true, opacity: 0.0 });
+        const pMesh = new THREE.Mesh(pGeo, pMat);
+        pulseGroup.add(pMesh);
+        pulses.push({ mesh: pMesh, from: p1, to: p2, fromId: d.id, toId: t, t: Math.random() });
+      });
+    });
+
+    function selectNode(id) {
+      const d = byId[id];
+      if (!d) return;
+      const related = new Set([id, ...d.to, ...(incoming[id] || [])]);
+
+      meshes.forEach(m => {
+        const isSel = m.userData.id === id;
+        const isRel = related.has(m.userData.id);
+        m.scale.setScalar(isSel ? 1.55 : (isRel ? 1.15 : 0.75));
+        m.material.opacity = isRel ? 1.0 : 0.25;
+        m.material.transparent = !isRel;
+      });
+
+      edgeLines.forEach(l => {
+        const active = l.userData.from === id || l.userData.to === id;
+        l.material.color.setHex(active ? 0xE67E22 : 0x1A1A1A);
+        l.material.opacity = active ? 0.85 : 0.06;
+      });
+
+      pulses.forEach(p => {
+        const active = p.fromId === id || p.toId === id;
+        p.mesh.material.opacity = active ? 0.95 : 0.0;
+      });
+
+      document.getElementById('ins-title').textContent = d.name;
+      document.getElementById('ins-path').textContent = d.path;
+      document.getElementById('ins-how').textContent = d.how;
+      document.getElementById('ins-flow').textContent = d.flow;
+
+      const outEl = document.getElementById('ins-out');
+      outEl.innerHTML = d.to.length ? '' : '<span style="font-size:12px;color:#777">None</span>';
+      d.to.forEach(t => {
+        const chip = document.createElement('button');
+        chip.className = 'conn-chip';
+        chip.textContent = byId[t]?.name || t;
+        chip.onclick = () => selectNode(t);
+        outEl.appendChild(chip);
+      });
+
+      const inEl = document.getElementById('ins-in');
+      const inc = incoming[id] || [];
+      inEl.innerHTML = inc.length ? '' : '<span style="font-size:12px;color:#777">Entry point</span>';
+      inc.forEach(s => {
+        const chip = document.createElement('button');
+        chip.className = 'conn-chip';
+        chip.textContent = byId[s]?.name || s;
+        chip.onclick = () => selectNode(s);
+        inEl.appendChild(chip);
+      });
+
+      document.getElementById('ins-fns').innerHTML = d.fns.length
+        ? d.fns.map(f => `<li><span class="fn-name">${f[0]}</span> — ${f[1]}</li>`).join('')
+        : '<li>Asset / Shader resource</li>';
+      document.getElementById('ins-edge').innerHTML = d.edge.length
+        ? d.edge.map(e => `<li>${e}</li>`).join('')
+        : '<li>No open issues</li>';
+    }
+
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    renderer.domElement.addEventListener('click', e => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      const hits = raycaster.intersectObjects(meshes, false);
+      if (hits.length) selectNode(hits[0].object.userData.id);
+    });
+
+    function applyFilter() {
+      const q = document.getElementById('search').value.trim().toLowerCase();
+      const activeLayer = document.querySelector('.pill.active').dataset.layer;
+      meshes.forEach(m => {
+        const d = byId[m.userData.id];
+        const layerOk = activeLayer === 'all' || d.layer === activeLayer;
+        const textOk = !q || d.name.toLowerCase().includes(q) || d.path.toLowerCase().includes(q) ||
+          d.fns.some(f => f[0].toLowerCase().includes(q) || f[1].toLowerCase().includes(q));
+        m.visible = layerOk && textOk;
+      });
+    }
+
+    document.querySelectorAll('.pill').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        applyFilter();
+      };
+    });
+    document.getElementById('search').oninput = applyFilter;
+
+    window.addEventListener('resize', () => {
+      camera.aspect = wrap.clientWidth / wrap.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      pulses.forEach(p => {
+        if (p.mesh.material.opacity > 0.05) {
+          p.t = (p.t + 0.012) % 1.0;
+          p.mesh.position.lerpVectors(p.from, p.to, p.t);
+        }
+      });
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    selectNode('main');
+    animate();
+  </script>
+</body>
+</html>

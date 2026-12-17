@@ -16,6 +16,7 @@ import 'screens/onboarding/onboarding.dart';
 import 'screens/permission/permission.dart';
 import 'screens/profile/ai_model_screen.dart';
 import 'screens/profile/profile.dart';
+import 'screens/profile_collections/profile_collections.dart';
 import 'screens/review/review.dart';
 import 'screens/search/search.dart';
 import 'screens/splash/splash.dart';
@@ -35,13 +36,16 @@ void main() async {
     if (data.event == AuthChangeEvent.signedIn ||
         data.event == AuthChangeEvent.signedOut ||
         data.event == AuthChangeEvent.userUpdated) {
-      await StampDb.instance.resetForUserSwitch();
-      await StampStore.loadFromDb();
-      CloudStampService.instance.explorePosts.value = [];
-      await CloudStampService.instance.fetchExplore(forceRefresh: true);
+      try {
+        await StampDb.instance.resetForUserSwitch();
+        await StampStore.loadFromDb();
+        CloudStampService.instance.explorePosts.value = [];
+        await CloudStampService.instance.fetchExplore(forceRefresh: true);
+      } catch (_) {}
     }
   });
   await StampStore.loadFromDb();
+  CloudStampService.instance.syncMyLikeCounts();
   runApp(const MyApp());
 }
 
@@ -59,17 +63,17 @@ Page<void> _tabSlidePage(Widget child, GoRouterState state, int tabIndex) {
       final inSlide = Tween<Offset>(
         begin: Offset(forward ? 1.0 : -1.0, 0.0),
         end: Offset.zero,
-      ).animate(CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-      ));
-      final outSlide = Tween<Offset>(
-        begin: Offset.zero,
-        end: Offset(forward ? -1.0 : 1.0, 0.0),
-      ).animate(CurvedAnimation(
-        parent: secondaryAnimation,
-        curve: Curves.easeOutCubic,
-      ));
+      ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic));
+      final outSlide =
+          Tween<Offset>(
+            begin: Offset.zero,
+            end: Offset(forward ? -1.0 : 1.0, 0.0),
+          ).animate(
+            CurvedAnimation(
+              parent: secondaryAnimation,
+              curve: Curves.easeOutCubic,
+            ),
+          );
       return SlideTransition(
         position: outSlide,
         child: SlideTransition(position: inSlide, child: child),
@@ -85,8 +89,10 @@ Page<void> _slidePage(Widget child, GoRouterState state) {
     transitionDuration: const Duration(milliseconds: 260),
     reverseTransitionDuration: const Duration(milliseconds: 220),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      final tween = Tween(begin: const Offset(1.0, 0.0), end: Offset.zero)
-          .chain(CurveTween(curve: Curves.easeOutCubic));
+      final tween = Tween(
+        begin: const Offset(1.0, 0.0),
+        end: Offset.zero,
+      ).chain(CurveTween(curve: Curves.easeOutCubic));
       return SlideTransition(position: animation.drive(tween), child: child);
     },
   );
@@ -95,22 +101,65 @@ Page<void> _slidePage(Widget child, GoRouterState state) {
 final _router = GoRouter(
   initialLocation: '/',
   routes: [
-    GoRoute(path: '/', pageBuilder: (context, state) => _slidePage(const SplashScreen(), state)),
-    GoRoute(path: '/onboarding', pageBuilder: (context, state) => _slidePage(const OnboardingScreen(), state)),
-    GoRoute(path: '/login', pageBuilder: (context, state) => _slidePage(const LoginScreen(), state)),
-    GoRoute(path: '/permission', pageBuilder: (context, state) => _slidePage(const PermissionScreen(), state)),
-    GoRoute(path: '/user-info', pageBuilder: (context, state) => _slidePage(const UserInfoScreen(), state)),
-    GoRoute(path: '/all-set', pageBuilder: (context, state) => _slidePage(const AllSetScreen(), state)),
+    GoRoute(
+      path: '/',
+      pageBuilder: (context, state) => _slidePage(
+        const SplashScreen(),
+        state,
+      ),
+    ),
+    GoRoute(
+      path: '/onboarding',
+      pageBuilder: (context, state) =>
+          _slidePage(const OnboardingScreen(), state),
+    ),
+    GoRoute(
+      path: '/login',
+      pageBuilder: (context, state) => _slidePage(const LoginScreen(), state),
+    ),
+    GoRoute(
+      path: '/permission',
+      pageBuilder: (context, state) =>
+          _slidePage(const PermissionScreen(), state),
+    ),
+    GoRoute(
+      path: '/user-info',
+      pageBuilder: (context, state) =>
+          _slidePage(const UserInfoScreen(), state),
+    ),
+    GoRoute(
+      path: '/all-set',
+      pageBuilder: (context, state) => _slidePage(const AllSetScreen(), state),
+    ),
     ShellRoute(
       builder: (context, state, child) => MainLayout(child: child),
       routes: [
-        GoRoute(path: '/home', pageBuilder: (context, state) => _tabSlidePage(const HomeScreen(), state, 0)),
-        GoRoute(path: '/collection', pageBuilder: (context, state) => _tabSlidePage(const CollectionScreen(), state, 1)),
-        GoRoute(path: '/calendar', pageBuilder: (context, state) => _tabSlidePage(const CalendarScreen(), state, 2)),
-        GoRoute(path: '/map', pageBuilder: (context, state) => _tabSlidePage(const MapScreen(), state, 3)),
+        GoRoute(
+          path: '/home',
+          pageBuilder: (context, state) =>
+              _tabSlidePage(const HomeScreen(), state, 0),
+        ),
+        GoRoute(
+          path: '/collection',
+          pageBuilder: (context, state) =>
+              _tabSlidePage(const CollectionScreen(), state, 1),
+        ),
+        GoRoute(
+          path: '/calendar',
+          pageBuilder: (context, state) =>
+              _tabSlidePage(const CalendarScreen(), state, 2),
+        ),
+        GoRoute(
+          path: '/map',
+          pageBuilder: (context, state) =>
+              _tabSlidePage(const MapScreen(), state, 3),
+        ),
       ],
     ),
-    GoRoute(path: '/profile', pageBuilder: (context, state) => _slidePage(const ProfileScreen(), state)),
+    GoRoute(
+      path: '/profile',
+      pageBuilder: (context, state) => _slidePage(const ProfileScreen(), state),
+    ),
     GoRoute(
       path: '/collection/:filter',
       pageBuilder: (context, state) {
@@ -122,10 +171,32 @@ final _router = GoRouter(
         );
       },
     ),
-    GoRoute(path: '/search', pageBuilder: (context, state) => _slidePage(const SearchScreen(), state)),
-    GoRoute(path: '/stats', pageBuilder: (context, state) => _slidePage(const StatsScreen(), state)),
-    GoRoute(path: '/ai-models', pageBuilder: (context, state) => _slidePage(const AiModelScreen(), state)),
-    GoRoute(path: '/stamp-cam', pageBuilder: (context, state) => _slidePage(const StampCamScreen(), state)),
+    GoRoute(
+      path: '/profile-collections',
+      pageBuilder: (context, state) => _slidePage(
+        ProfileCollectionsScreen(
+          args: state.extra as ProfileCollectionsArgs?,
+        ),
+        state,
+      ),
+    ),
+    GoRoute(
+      path: '/search',
+      pageBuilder: (context, state) => _slidePage(const SearchScreen(), state),
+    ),
+    GoRoute(
+      path: '/stats',
+      pageBuilder: (context, state) => _slidePage(const StatsScreen(), state),
+    ),
+    GoRoute(
+      path: '/ai-models',
+      pageBuilder: (context, state) => _slidePage(const AiModelScreen(), state),
+    ),
+    GoRoute(
+      path: '/stamp-cam',
+      pageBuilder: (context, state) =>
+          _slidePage(const StampCamScreen(), state),
+    ),
     GoRoute(
       path: '/review',
       pageBuilder: (context, state) {

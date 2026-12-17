@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -70,9 +71,156 @@ class StampDb {
         try {
           await db.execute('ALTER TABLE stamps ADD COLUMN category TEXT');
         } catch (_) {}
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS user_profile (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            name TEXT NOT NULL,
+            username TEXT NOT NULL UNIQUE,
+            sources TEXT,
+            age_group TEXT,
+            gender TEXT,
+            updated_at TEXT
+          )
+        ''');
       },
     );
     return _db!;
+  }
+
+  Future<Map<String, String>?> getUserProfile() async {
+    final db = await database;
+    await _ensureUserProfileTable(db);
+    final rows = await db.query('user_profile', where: 'id = 1', limit: 1);
+    if (rows.isNotEmpty) {
+      return {
+        'name': (rows.first['name'] ?? '').toString(),
+        'username': (rows.first['username'] ?? '').toString(),
+        'avatar': (rows.first['avatar_path'] ?? '').toString(),
+      };
+    }
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user != null) {
+      final name = (user.userMetadata?['full_name'] ?? '').toString();
+      final username = (user.userMetadata?['username'] ?? '').toString();
+      final avatar = (user.userMetadata?['avatar_url'] ?? '').toString();
+      if (name.isNotEmpty || username.isNotEmpty || avatar.isNotEmpty) {
+        return {'name': name, 'username': username, 'avatar': avatar};
+      }
+    }
+    return null;
+  }
+
+  Future<void> _ensureUserProfileTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS user_profile (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        name TEXT NOT NULL,
+        username TEXT NOT NULL UNIQUE,
+        sources TEXT,
+        age_group TEXT,
+        gender TEXT,
+        avatar_path TEXT,
+        updated_at TEXT
+      )
+    ''');
+    try {
+      await db.execute('ALTER TABLE user_profile ADD COLUMN avatar_path TEXT');
+    } catch (_) {}
+  }
+
+  /// Checks whether [username] (case-insensitive) is available for the current user.
+  Future<bool> isUsernameAvailable(String username) async {
+    final clean = username.trim().toLowerCase();
+    if (clean.isEmpty) return false;
+    final client = Supabase.instance.client;
+    if (client.auth.currentSession != null) {
+      try {
+        final rows = await client
+            .from('profiles')
+            .select('id')
+            .ilike('username', clean)
+            .neq('id', client.auth.currentUser!.id)
+            .limit(1);
+        return (rows as List).isEmpty;
+      } catch (_) {}
+    }
+    return true;
+  }
+
+  /// Saves the user's profile locally in SQLite and updates Supabase metadata/profile.
+  Future<void> saveUserProfile({
+    required String name,
+    required String username,
+    required List<String> sources,
+    String? ageGroup,
+    String? gender,
+    String? avatarPath,
+  }) async {
+    final cleanName = name.trim();
+    final cleanUser = username.trim().toLowerCase();
+    final db = await database;
+    await _ensureUserProfileTable(db);
+    await db.insert('user_profile', {
+      'id': 1,
+      'name': cleanName,
+      'username': cleanUser,
+      'sources': jsonEncode(sources),
+      'age_group': ageGroup,
+      'gender': gender,
+      'avatar_path': avatarPath,
+      'updated_at': DateTime.now().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+
+    final client = Supabase.instance.client;
+    if (client.auth.currentSession != null) {
+      String? avatarUrl;
+      if (avatarPath != null && avatarPath.isNotEmpty) {
+        try {
+          final file = File(avatarPath);
+          if (await file.exists()) {
+            final bytes = await file.readAsBytes();
+            final storagePath = 'avatars/${client.auth.currentUser!.id}.jpg';
+            await client.storage
+                .from('stamps')
+                .uploadBinary(
+                  storagePath,
+                  bytes,
+                  fileOptions: const FileOptions(
+                    upsert: true,
+                    contentType: 'image/jpeg',
+                  ),
+                );
+            final baseUrl = client.storage
+                .from('stamps')
+                .getPublicUrl(storagePath);
+            avatarUrl = '$baseUrl?v=${DateTime.now().millisecondsSinceEpoch}';
+          }
+        } catch (_) {}
+      }
+      try {
+        await client.auth.updateUser(
+          UserAttributes(
+            data: {
+              'full_name': cleanName,
+              'username': cleanUser,
+              'avatar_url': ?avatarUrl,
+            },
+          ),
+        );
+      } catch (_) {}
+      try {
+        await client.from('profiles').upsert({
+          'id': client.auth.currentUser!.id,
+          'full_name': cleanName,
+          'username': cleanUser,
+          'sources': sources,
+          'age_group': ageGroup,
+          'gender': gender,
+          'avatar_url': ?avatarUrl,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      } catch (_) {}
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -189,14 +337,20 @@ class StampDb {
       await tryExec('ALTER TABLE stamps ADD COLUMN catalog_no TEXT');
       await tryExec('ALTER TABLE stamps ADD COLUMN title TEXT');
       await tryExec('ALTER TABLE stamps ADD COLUMN print_run INTEGER');
-      await tryExec('ALTER TABLE user_stamps ADD COLUMN rarity REAL NOT NULL DEFAULT 50.0');
-      await tryExec("ALTER TABLE user_stamps ADD COLUMN variant TEXT DEFAULT 'Plain issue'");
+      await tryExec(
+        'ALTER TABLE user_stamps ADD COLUMN rarity REAL NOT NULL DEFAULT 50.0',
+      );
+      await tryExec(
+        "ALTER TABLE user_stamps ADD COLUMN variant TEXT DEFAULT 'Plain issue'",
+      );
       await tryExec('ALTER TABLE user_stamps ADD COLUMN thumb_path TEXT');
       await tryExec('ALTER TABLE embeddings ADD COLUMN user_stamp_id INTEGER');
       await tryExec('ALTER TABLE embeddings ADD COLUMN vec BLOB');
       await tryExec('ALTER TABLE embeddings ADD COLUMN phash_int INTEGER');
       await tryExec('ALTER TABLE embeddings ADD COLUMN model_ver TEXT');
-      await tryExec("ALTER TABLE rarity_scores ADD COLUMN confidence TEXT DEFAULT 'Medium'");
+      await tryExec(
+        "ALTER TABLE rarity_scores ADD COLUMN confidence TEXT DEFAULT 'Medium'",
+      );
       await tryExec('ALTER TABLE rarity_scores ADD COLUMN breakdown_json TEXT');
       await tryExec('ALTER TABLE albums ADD COLUMN rule_json TEXT');
       await tryExec('ALTER TABLE wishlist ADD COLUMN stamp_id INTEGER');
@@ -233,11 +387,21 @@ class StampDb {
       } catch (_) {}
     }
 
-    await tryExec('CREATE INDEX IF NOT EXISTS idx_us_rarity ON user_stamps(rarity DESC, id DESC)');
-    await tryExec('CREATE INDEX IF NOT EXISTS idx_st_country ON stamps(country, year)');
-    await tryExec('CREATE INDEX IF NOT EXISTS idx_us_stamp ON user_stamps(stamp_id)');
-    await tryExec('CREATE INDEX IF NOT EXISTS idx_us_dup ON user_stamps(duplicate_of)');
-    await tryExec('CREATE INDEX IF NOT EXISTS idx_emb_stamp ON embeddings(stamp_id)');
+    await tryExec(
+      'CREATE INDEX IF NOT EXISTS idx_us_rarity ON user_stamps(rarity DESC, id DESC)',
+    );
+    await tryExec(
+      'CREATE INDEX IF NOT EXISTS idx_st_country ON stamps(country, year)',
+    );
+    await tryExec(
+      'CREATE INDEX IF NOT EXISTS idx_us_stamp ON user_stamps(stamp_id)',
+    );
+    await tryExec(
+      'CREATE INDEX IF NOT EXISTS idx_us_dup ON user_stamps(duplicate_of)',
+    );
+    await tryExec(
+      'CREATE INDEX IF NOT EXISTS idx_emb_stamp ON embeddings(stamp_id)',
+    );
 
     try {
       await db.execute('''
@@ -363,20 +527,25 @@ class StampDb {
       double score = 0.0;
       final blob = row['vec'] as Uint8List?;
       if (blob != null && blob.isNotEmpty) {
-        score = _cosineInt8(qInt8, Int8List.view(blob.buffer, blob.offsetInBytes, blob.lengthInBytes));
+        score = _cosineInt8(
+          qInt8,
+          Int8List.view(blob.buffer, blob.offsetInBytes, blob.lengthInBytes),
+        );
       } else if (row['vector_json'] != null) {
         final raw = jsonDecode(row['vector_json'] as String) as List;
         final stored = raw.map((e) => (e as num).toDouble()).toList();
         score = _cosineFloat(floatVec, stored);
       }
 
-      hits.add(VectorHit(
-        stampId: stampId,
-        userStampId: userStampId,
-        score: score,
-        subject: (row['subject'] ?? 'Stamp #$stampId').toString(),
-        imagePath: row['image_path'] as String?,
-      ));
+      hits.add(
+        VectorHit(
+          stampId: stampId,
+          userStampId: userStampId,
+          score: score,
+          subject: (row['subject'] ?? 'Stamp #$stampId').toString(),
+          imagePath: row['image_path'] as String?,
+        ),
+      );
     }
 
     hits.sort((a, b) => b.score.compareTo(a.score));
@@ -392,10 +561,17 @@ class StampDb {
       band = 'new';
     }
 
-    return SimilarityCheckResult(band: band, exactPHash: exactPHash, topMatches: top);
+    return SimilarityCheckResult(
+      band: band,
+      exactPHash: exactPHash,
+      topMatches: top,
+    );
   }
 
-  Future<int?> findDuplicateByEmbedding(List<double> vec, {double threshold = 0.95}) async {
+  Future<int?> findDuplicateByEmbedding(
+    List<double> vec, {
+    double threshold = 0.95,
+  }) async {
     final res = await findSimilarStamps(0, vec, topK: 1);
     if (res.topMatches.isNotEmpty && res.topMatches.first.score >= threshold) {
       return res.topMatches.first.stampId;
@@ -470,18 +646,14 @@ class StampDb {
       });
     }
 
-    await db.insert(
-      'rarity_scores',
-      {
-        'stamp_id': stampId,
-        'score': rarity.score,
-        'tier': rarity.tier,
-        'confidence': rarity.confidence,
-        'breakdown_json': rarity.breakdownJson,
-        'updated_at': now,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.insert('rarity_scores', {
+      'stamp_id': stampId,
+      'score': rarity.score,
+      'tier': rarity.tier,
+      'confidence': rarity.confidence,
+      'breakdown_json': rarity.breakdownJson,
+      'updated_at': now,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
 
     return stampId;
   }
@@ -529,13 +701,17 @@ class StampDb {
     }
     switch (filter) {
       case 'Rare':
-        where.add("(r.tier = 'Rare' OR r.tier = 'Very rare' OR r.tier = 'Uncommon')");
+        where.add(
+          "(r.tier = 'Rare' OR r.tier = 'Very rare' OR r.tier = 'Uncommon')",
+        );
         break;
       case 'Duplicates':
         where.add('(u.copies_count > 1 OR u.duplicate_of IS NOT NULL)');
         break;
       case 'Country':
-        where.add("s.country IS NOT NULL AND s.country != 'Unknown' AND s.country != ''");
+        where.add(
+          "s.country IS NOT NULL AND s.country != 'Unknown' AND s.country != ''",
+        );
         break;
       case 'Year':
         where.add("s.year IS NOT NULL AND s.year != ''");
@@ -543,7 +719,8 @@ class StampDb {
     }
 
     final whereSql = where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}';
-    return db.rawQuery('''
+    return db.rawQuery(
+      '''
       SELECT u.id AS user_stamp_id, u.stamp_id, u.condition, u.duplicate_of,
              u.copies_count, u.ink_color, u.postage_val, u.rarity, u.variant, u.created_at,
              s.image_path, s.raw_description, s.subject, s.country, s.year, s.denomination,
@@ -555,10 +732,13 @@ class StampDb {
       $whereSql
       ORDER BY u.rarity DESC, u.id DESC
       LIMIT ?
-    ''', [...args, limit]);
+    ''',
+      [...args, limit],
+    );
   }
 
-  Future<List<Map<String, dynamic>>> getUserStampsWithCatalog() => getCollectionPage(limit: 200);
+  Future<List<Map<String, dynamic>>> getUserStampsWithCatalog() =>
+      getCollectionPage(limit: 200);
 
   /// FTS5 + BM25 search with LIKE fallback.
   Future<List<Map<String, dynamic>>> searchStamps(String query) async {
@@ -575,7 +755,8 @@ class StampDb {
             .where((t) => t.length > 1)
             .join(' AND ');
         if (tokens.isNotEmpty) {
-          final ftsRows = await db.rawQuery('''
+          final ftsRows = await db.rawQuery(
+            '''
             SELECT u.id AS user_stamp_id, u.stamp_id, u.condition, u.duplicate_of,
                    u.copies_count, u.ink_color, u.postage_val, u.rarity, u.created_at,
                    s.image_path, s.raw_description, s.subject, s.country, s.year,
@@ -588,14 +769,17 @@ class StampDb {
             WHERE stamp_fts MATCH ?
             ORDER BY bm25(stamp_fts)
             LIMIT 30
-          ''', [tokens]);
+          ''',
+            [tokens],
+          );
           if (ftsRows.isNotEmpty) return ftsRows;
         }
       } catch (_) {}
     }
 
     final like = '%$clean%';
-    return db.rawQuery('''
+    return db.rawQuery(
+      '''
       SELECT u.id AS user_stamp_id, u.stamp_id, u.condition, u.duplicate_of,
              u.copies_count, u.ink_color, u.postage_val, u.rarity, u.created_at,
              s.image_path, s.raw_description, s.subject, s.country, s.year,
@@ -606,7 +790,9 @@ class StampDb {
       WHERE s.subject LIKE ? OR s.country LIKE ? OR s.visible_text LIKE ? OR s.raw_description LIKE ?
       ORDER BY u.rarity DESC, u.id DESC
       LIMIT 30
-    ''', [like, like, like, like]);
+    ''',
+      [like, like, like, like],
+    );
   }
 
   Future<List<Map<String, dynamic>>> searchByEmbedding(
@@ -712,9 +898,16 @@ class StampDb {
   // ---- Stats ----
   Future<Map<String, dynamic>> getStats() async {
     final db = await database;
-    final total = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM user_stamps')) ?? 0;
-    final dups = Sqflite.firstIntValue(
-          await db.rawQuery('SELECT COUNT(*) FROM user_stamps WHERE copies_count > 1 OR duplicate_of IS NOT NULL'),
+    final total =
+        Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM user_stamps'),
+        ) ??
+        0;
+    final dups =
+        Sqflite.firstIntValue(
+          await db.rawQuery(
+            'SELECT COUNT(*) FROM user_stamps WHERE copies_count > 1 OR duplicate_of IS NOT NULL',
+          ),
         ) ??
         0;
     final tiers = await db.rawQuery('''
@@ -741,21 +934,26 @@ class StampDb {
 
   Future<String> exportCsv() async {
     final rows = await getCollectionPage(limit: 10000);
-    final buf = StringBuffer('id,stamp_id,country,year,denomination,subject,condition,copies,rarity_score,rarity_tier\n');
+    final buf = StringBuffer(
+      'id,stamp_id,country,year,denomination,subject,condition,copies,rarity_score,rarity_tier\n',
+    );
     for (final r in rows) {
-      String esc(Object? v) => '"${(v ?? '').toString().replaceAll('"', '""')}"';
-      buf.writeln([
-        r['user_stamp_id'],
-        r['stamp_id'],
-        esc(r['country']),
-        esc(r['year']),
-        esc(r['denomination']),
-        esc(r['subject']),
-        esc(r['condition']),
-        r['copies_count'],
-        r['rarity_score'] ?? 50,
-        esc(r['rarity_tier'] ?? 'Common'),
-      ].join(','));
+      String esc(Object? v) =>
+          '"${(v ?? '').toString().replaceAll('"', '""')}"';
+      buf.writeln(
+        [
+          r['user_stamp_id'],
+          r['stamp_id'],
+          esc(r['country']),
+          esc(r['year']),
+          esc(r['denomination']),
+          esc(r['subject']),
+          esc(r['condition']),
+          r['copies_count'],
+          r['rarity_score'] ?? 50,
+          esc(r['rarity_tier'] ?? 'Common'),
+        ].join(','),
+      );
     }
     return buf.toString();
   }

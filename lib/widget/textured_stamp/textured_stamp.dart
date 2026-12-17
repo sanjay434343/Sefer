@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../sefer_ui/sefer_ui.dart';
+
 class StampTextureDef {
   final String id;
   final String name;
@@ -138,7 +140,7 @@ class TexturedStamp extends StatelessWidget {
               ? secondary
               : '$secondary¢');
 
-    return ClipPath(
+    final stamp = ClipPath(
       clipper: _TexturedPerfClipper(),
       child: Container(
         width: width,
@@ -217,7 +219,7 @@ class TexturedStamp extends StatelessWidget {
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            if (imagePath != null)
+                            if (imagePath != null && imagePath!.isNotEmpty)
                               ColorFiltered(
                                 colorFilter: ColorFilter.mode(
                                   style.paper.withValues(alpha: 0.14),
@@ -233,11 +235,13 @@ class TexturedStamp extends StatelessWidget {
                                           imagePath!,
                                           fit: BoxFit.cover,
                                           gaplessPlayback: true,
-                                          loadingBuilder: (context, child, progress) {
-                                            if (progress == null) return child;
-                                            return _StampImageShimmer(
-                                              baseColor: style.paper,
-                                              highlightColor: Colors.white,
+                                          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+                                            if (wasSynchronouslyLoaded) return child;
+                                            return AnimatedOpacity(
+                                              opacity: frame == null ? 0.0 : 1.0,
+                                              duration: const Duration(milliseconds: 220),
+                                              curve: Curves.easeOut,
+                                              child: child,
                                             );
                                           },
                                           errorBuilder: (_, _, _) => Container(
@@ -258,12 +262,32 @@ class TexturedStamp extends StatelessWidget {
                                               imagePath!,
                                               fit: BoxFit.cover,
                                               gaplessPlayback: true,
+                                              errorBuilder: (_, _, _) => Container(
+                                                color: style.paper,
+                                                child: Center(
+                                                  child: Icon(
+                                                    Icons.broken_image_outlined,
+                                                    size: width * 0.18,
+                                                    color: style.ink.withValues(alpha: 0.28),
+                                                  ),
+                                                ),
+                                              ),
                                             )
                                           : Image.file(
                                               File(imagePath!),
                                               fit: BoxFit.cover,
                                               gaplessPlayback: true,
                                               cacheWidth: (width * 2.5).round(),
+                                              errorBuilder: (_, _, _) => Container(
+                                                color: style.paper,
+                                                child: Center(
+                                                  child: Icon(
+                                                    Icons.broken_image_outlined,
+                                                    size: width * 0.18,
+                                                    color: style.ink.withValues(alpha: 0.28),
+                                                  ),
+                                                ),
+                                              ),
                                             ),
                                 ),
                               )
@@ -353,6 +377,17 @@ class TexturedStamp extends StatelessWidget {
         ),
       ),
     );
+
+    if (imagePath != null && imagePath!.startsWith('http')) {
+      return _NetworkStampGate(
+        url: imagePath!,
+        width: width,
+        height: height,
+        baseColor: style.paper,
+        child: stamp,
+      );
+    }
+    return stamp;
   }
 }
 
@@ -541,7 +576,9 @@ class _StampTexturePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _StampTexturePainter oldDelegate) =>
-      oldDelegate.textureId != textureId || oldDelegate.strength != strength;
+      oldDelegate.textureId != textureId ||
+      oldDelegate.strength != strength ||
+      oldDelegate.shader != shader;
 }
 
 class _TexturedPerfClipper extends CustomClipper<Path> {
@@ -590,58 +627,87 @@ class _TexturedPerfClipper extends CustomClipper<Path> {
   bool shouldReclip(covariant CustomClipper<Path> oldClipper) => false;
 }
 
-class _StampImageShimmer extends StatefulWidget {
+class _NetworkStampGate extends StatefulWidget {
+  final String url;
+  final double width;
+  final double height;
   final Color baseColor;
-  final Color highlightColor;
+  final Widget child;
 
-  const _StampImageShimmer({
+  const _NetworkStampGate({
+    required this.url,
+    required this.width,
+    required this.height,
     required this.baseColor,
-    required this.highlightColor,
+    required this.child,
   });
 
   @override
-  State<_StampImageShimmer> createState() => _StampImageShimmerState();
+  State<_NetworkStampGate> createState() => _NetworkStampGateState();
 }
 
-class _StampImageShimmerState extends State<_StampImageShimmer>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
+class _NetworkStampGateState extends State<_NetworkStampGate> {
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+  bool _ready = false;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    )..repeat();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(covariant _NetworkStampGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _detach();
+      _ready = false;
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    final stream = NetworkImage(widget.url).resolve(ImageConfiguration.empty);
+    _stream = stream;
+    _listener = ImageStreamListener(
+      (_, _) {
+        if (mounted && !_ready) setState(() => _ready = true);
+      },
+      onError: (_, _) {
+        if (mounted && !_ready) setState(() => _ready = true);
+      },
+    );
+    stream.addListener(_listener!);
+  }
+
+  void _detach() {
+    if (_stream != null && _listener != null) {
+      _stream!.removeListener(_listener!);
+    }
+    _stream = null;
+    _listener = null;
   }
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    _detach();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (context, _) {
-        final t = _ctrl.value * 2.0 - 1.0;
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment(t - 0.8, -0.3),
-              end: Alignment(t + 0.8, 0.3),
-              colors: [
-                widget.baseColor,
-                widget.highlightColor.withValues(alpha: 0.75),
-                widget.baseColor,
-              ],
-            ),
-          ),
-        );
-      },
+    if (_ready) return widget.child;
+    return ClipPath(
+      clipper: _TexturedPerfClipper(),
+      child: SizedBox(
+        width: widget.width,
+        height: widget.height,
+        child: SeferShimmer(
+          baseColor: widget.baseColor,
+          highlightColor: Colors.white,
+        ),
+      ),
     );
   }
 }

@@ -2,10 +2,15 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../db/stamp_db.dart';
 import '../../models/stamp_post.dart';
 import '../../services/cloud_stamp_service.dart';
+import '../../widget/sefer_ui/sefer_ui.dart';
 import '../../widget/textured_stamp/textured_stamp.dart';
+import '../profile_collections/profile_collections.dart';
 
 const _bgColor = Color(0xFFFFFFFF);
 const _inkColor = Color(0xFF141414);
@@ -24,6 +29,7 @@ class StampDetailScreen extends StatefulWidget {
 class _StampDetailScreenState extends State<StampDetailScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _shineCtrl;
+  late final Future<Map<String, String>?> _profileFuture;
   final _scrollCtrl = ScrollController();
   double _rotX = 0.04;
   double _rotY = -0.08;
@@ -49,6 +55,9 @@ class _StampDetailScreenState extends State<StampDetailScreen>
         });
       }
     });
+    final d = widget.data ?? {};
+    if (d['liked'] is bool) _liked = d['liked'] as bool;
+    if (d['likes_count'] is num) _likeCount = (d['likes_count'] as num).toInt();
     for (final p in [
       ...StampStore.posts.value,
       ...CloudStampService.instance.explorePosts.value,
@@ -63,6 +72,23 @@ class _StampDetailScreenState extends State<StampDetailScreen>
       vsync: this,
       duration: const Duration(seconds: 4),
     )..repeat();
+    _profileFuture = _loadProfile();
+  }
+
+  Future<Map<String, String>?> _loadProfile() async {
+    final d = widget.data ?? {};
+    final uploaderId = (d['user_id'] ?? '').toString().trim();
+    final isExplore = d['is_explore'] == true;
+    if (uploaderId.isNotEmpty) {
+      final pub = await CloudStampService.instance.fetchPublicProfile(
+        uploaderId,
+      );
+      return pub ?? {'name': 'Traveler', 'username': ''};
+    }
+    if (isExplore) {
+      return {'name': 'Traveler', 'username': ''};
+    }
+    return StampDb.instance.getUserProfile();
   }
 
   @override
@@ -79,125 +105,6 @@ class _StampDetailScreenState extends State<StampDetailScreen>
       }
     }
     return raw;
-  }
-
-  void _showAllInfoDialog(
-    BuildContext context, {
-    required String subject,
-    required String country,
-    required String year,
-    required String category,
-    required String condition,
-    required String denomination,
-    required double rarityScore,
-    required String rarityTier,
-    required String copies,
-    required String styleId,
-    required String textureId,
-    required String desc,
-  }) {
-    final rows = <(String, String)>[
-      ('Title', subject),
-      ('Category', category),
-      ('Country', country),
-      ('Year', year.isEmpty ? '-' : year),
-      ('Condition', condition),
-      ('Denomination', denomination.isEmpty ? '-' : denomination),
-      ('Rarity', '${rarityScore.toStringAsFixed(0)} ($rarityTier)'),
-      ('Copies', copies),
-      ('Style', styleId),
-      ('Texture', textureId),
-      ('Description', desc),
-    ];
-
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: const Color(0xFFF7F6F2),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Stamp Info',
-                    style: TextStyle(
-                      fontFamily: 'serif',
-                      fontStyle: FontStyle.italic,
-                      fontSize: 18,
-                      color: _inkColor,
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 20),
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      border: Border.all(color: const Color(0xFFE0DDD5)),
-                    ),
-                    child: Column(
-                      children: [
-                        for (int i = 0; i < rows.length; i++) ...[
-                          if (i > 0)
-                            const Divider(
-                              height: 1,
-                              color: Color(0xFFE0DDD5),
-                            ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 10,
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                SizedBox(
-                                  width: 100,
-                                  child: Text(
-                                    rows[i].$1,
-                                    style: const TextStyle(
-                                      color: Colors.black54,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    rows[i].$2.isEmpty ? '—' : rows[i].$2,
-                                    style: const TextStyle(
-                                      color: _inkColor,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   @override
@@ -234,27 +141,13 @@ class _StampDetailScreenState extends State<StampDetailScreen>
             child: GestureDetector(
               onTap: () {
                 HapticFeedback.lightImpact();
+                final nextLiked = !_liked;
                 setState(() {
-                  _liked = !_liked;
+                  _liked = nextLiked;
                   _likeCount =
-                      (_likeCount + (_liked ? 1 : -1)).clamp(0, 999999);
+                      (_likeCount + (nextLiked ? 1 : -1)).clamp(0, 999999);
                 });
-                for (final p in StampStore.posts.value) {
-                  if (p.id == widget.stampId) {
-                    p.liked = _liked;
-                    p.likeCount = _likeCount;
-                    StampStore.update();
-                    break;
-                  }
-                }
-                for (final p in CloudStampService.instance.explorePosts.value) {
-                  if (p.id == widget.stampId) {
-                    p.liked = _liked;
-                    p.likeCount = _likeCount;
-                    break;
-                  }
-                }
-                CloudStampService.instance.toggleLike(widget.stampId, _liked);
+                CloudStampService.instance.toggleLike(widget.stampId, nextLiked);
               },
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -368,6 +261,106 @@ class _StampDetailScreenState extends State<StampDetailScreen>
               ),
 
               const SizedBox(height: 16),
+
+              FutureBuilder<Map<String, String>?>(
+                future: _profileFuture,
+                builder: (context, snap) {
+                  if (snap.connectionState == ConnectionState.waiting) {
+                    return const _ProfileCardShimmer();
+                  }
+                  final profile = snap.data;
+                  final name = (profile?['name'] ?? '').trim();
+                  final username = (profile?['username'] ?? '').trim();
+                  final avatar = (profile?['avatar'] ?? '').trim();
+                  if (name.isEmpty && username.isEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  final uploaderId = (d['user_id'] ?? '').toString().trim();
+                  final myId = Supabase.instance.client.auth.currentUser?.id ?? '';
+                  final isSelf = uploaderId.isEmpty || uploaderId == myId;
+                  final initial = name.isNotEmpty
+                      ? name[0].toUpperCase()
+                      : username[0].toUpperCase();
+                  return GestureDetector(
+                    onTap: () => context.push(
+                      '/profile-collections',
+                      extra: ProfileCollectionsArgs(
+                        name: name,
+                        username: username,
+                        isSelf: isSelf,
+                        userId: uploaderId.isEmpty ? null : uploaderId,
+                      ),
+                    ),
+                    child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      border: Border.all(color: const Color(0xFFE0DDD5)),
+                    ),
+                    child: Row(
+                      children: [
+                        SeferAvatar(
+                          avatar: avatar,
+                          initial: initial,
+                          size: 36,
+                          fontSize: 16,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (name.isNotEmpty)
+                                Text(
+                                  name,
+                                  style: const TextStyle(
+                                    color: _inkColor,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    height: 1.15,
+                                  ),
+                                ),
+                              if (username.isNotEmpty)
+                                Text(
+                                  '@$username',
+                                  style: TextStyle(
+                                    color: _inkColor.withValues(alpha: 0.55),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF7F6F2),
+                            border: Border.all(color: const Color(0xFFE0DDD5)),
+                          ),
+                          child: Text(
+                            'COLLECTOR',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              letterSpacing: 1.2,
+                              fontWeight: FontWeight.w600,
+                              color: _inkColor.withValues(alpha: 0.6),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  );
+                },
+              ),
+
+              const SizedBox(height: 14),
 
               // Fanned 3D shining stamp stack (auto-fits available space with springy fly)
               Expanded(
@@ -747,6 +740,69 @@ class _StampDetailScreenState extends State<StampDetailScreen>
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ProfileCardShimmer extends StatefulWidget {
+  const _ProfileCardShimmer();
+
+  @override
+  State<_ProfileCardShimmer> createState() => _ProfileCardShimmerState();
+}
+
+class _ProfileCardShimmerState extends State<_ProfileCardShimmer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        final t = _ctrl.value * 2.0 - 1.0;
+        final shimmer = LinearGradient(
+          begin: Alignment(t - 0.8, -0.3),
+          end: Alignment(t + 0.8, 0.3),
+          colors: const [
+            Color(0xFFECEAE2),
+            Color(0xFFFDFCF9),
+            Color(0xFFECEAE2),
+          ],
+        );
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: const Color(0xFFE0DDD5)),
+          ),
+          child: Row(
+            children: [
+              Container(width: 36, height: 36, decoration: BoxDecoration(gradient: shimmer)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(width: 110, height: 12, decoration: BoxDecoration(gradient: shimmer)),
+                    const SizedBox(height: 6),
+                    Container(width: 76, height: 10, decoration: BoxDecoration(gradient: shimmer)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

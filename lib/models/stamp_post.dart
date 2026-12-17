@@ -66,6 +66,7 @@ String inferCategoryFromDescription(String text) {
 
 class StampPost {
   final int id;
+  final String? userId;
   final String? imagePath;
   final Color ink;
   final int val;
@@ -85,6 +86,7 @@ class StampPost {
 
   StampPost({
     required this.id,
+    this.userId,
     this.imagePath,
     required this.ink,
     required this.val,
@@ -102,68 +104,62 @@ class StampPost {
     this.liked = false,
     this.likeCount = 0,
   });
+
+  /// Extracts the `setting:` label from [raw] if present.
+  static String extractSettingLocation(String? raw) {
+    if (raw == null) return 'On-device';
+    for (final line in raw.split('\n')) {
+      final trimmed = line.trim();
+      if (trimmed.startsWith('setting:')) {
+        final rest = trimmed.substring('setting:'.length).trim();
+        final first = rest.split('(').first.trim();
+        if (first.isNotEmpty) return first;
+      }
+    }
+    return 'On-device';
+  }
+
+  /// Canonical payload passed to [StampDetailScreen].
+  Map<String, dynamic> toDetailExtra({
+    bool isExplore = false,
+    String? fallbackSubject,
+  }) {
+    final resolvedYear = year.isNotEmpty ? year : '${createdAt.year}';
+    final resolvedSubject = subject.isNotEmpty
+        ? subject
+        : (fallbackSubject ?? 'Stamp #$id');
+    return {
+      'stamp_id': id,
+      'image_path': imagePath,
+      'subject': resolvedSubject,
+      'country': country,
+      'year': resolvedYear,
+      'condition': 'Fine',
+      'copies_count': 1,
+      'rarity_tier': 'Common',
+      'rarity_score': 50,
+      'style_id': styleId,
+      'texture_id': textureId,
+      'denomination': '$val',
+      'colors': colors,
+      'raw_description': rawDescription,
+      'user_id': userId,
+      'is_explore': isExplore,
+      'liked': liked,
+      'likes_count': likeCount,
+    };
+  }
 }
 
 class StampStore {
   static final ValueNotifier<List<StampPost>> posts = ValueNotifier<List<StampPost>>([]);
 
-  static List<StampPost> _mockPosts() {
-    final now = DateTime.now();
-    return [
-      StampPost(
-        id: 1,
-        ink: const Color(0xFF1A1A1A),
-        val: 25,
-        styleId: 'cream_classic',
-        textureId: 'fine_grain',
-        subject: 'Misty Pines',
-        country: 'Japan',
-        year: '${now.year}',
-        createdAt: DateTime(now.year, now.month, 3, 10, 15),
-        rawDescription: 'DESCRIPTION: This photo clearly captures a golden retriever dog. The subject seems to be running actively. The scene is set in an open park, framed as a medium-distance shot. It is lit by bright natural daylight, giving the moment a lively and expressive feel.\n  setting: in an open park (82%)',
-      ),
-      StampPost(
-        id: 2,
-        ink: const Color(0xFF243B2C),
-        val: 50,
-        styleId: 'mint_sage',
-        textureId: 'halftone_dots',
-        subject: 'Morning Cup',
-        country: 'India',
-        year: '${now.year}',
-        createdAt: DateTime(now.year, now.month, 7, 16, 40),
-        rawDescription: 'DESCRIPTION: This photo clearly captures a coffee mug or teacup. It is resting neatly on a surface. The scene is set at a study or office desk, framed as a tight close-up shot. It is bathed in soft warm indoor light, giving the moment a cozy and grounded feel.\n  setting: at a study or office desk (76%)',
-      ),
-      StampPost(
-        id: 3,
-        ink: const Color(0xFF3B2A17),
-        val: 10,
-        styleId: 'amber_sepia',
-        textureId: 'vignette_burn',
-        subject: 'Eiffel Tower',
-        country: 'France',
-        year: '${now.year}',
-        createdAt: DateTime(now.year, now.month, 11, 8, 30),
-        rawDescription: 'DESCRIPTION: This photo clearly captures the Eiffel Tower. It is standing outdoors. The scene is set along a city street or sidewalk, framed as a wide-angle view. It is lit by bright natural daylight, giving the moment a calm and peaceful feel.\n  setting: along a city street or sidewalk (89%)',
-      ),
-      StampPost(
-        id: 4,
-        ink: const Color(0xFF5A1F2E),
-        val: 75,
-        styleId: 'rose_vintage',
-        textureId: 'crosshatch',
-        subject: 'Garden Rose',
-        country: 'UK',
-        year: '${now.year}',
-        createdAt: DateTime(now.year, now.month, 14, 18, 20),
-        rawDescription: 'DESCRIPTION: This photo clearly captures a colorful blooming flower. It is captured with clear surface textures. The scene is set in a green garden or yard, framed as a tight close-up shot. It is showing balanced, gentle lighting, giving the moment a warm and personal feel.\n  setting: in a green garden or yard (84%)',
-      ),
-    ];
-  }
-
   static Future<void> loadFromDb() async {
     final rows = await StampDb.instance.getUserStampsWithCatalog();
-    if (rows.isEmpty) return;
+    if (rows.isEmpty) {
+      posts.value = [];
+      return;
+    }
     posts.value = rows.map((r) {
       return StampPost(
         id: r['user_stamp_id'] as int,

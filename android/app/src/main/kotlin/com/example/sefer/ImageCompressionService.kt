@@ -71,8 +71,15 @@ class ImageCompressionService(private val context: Context) {
         val srcFile = File(sourcePath)
         if (!srcFile.isFile) return sourcePath
 
-        val decoded = BitmapFactory.decodeFile(sourcePath) ?: return sourcePath
         val maxDim = 720
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(sourcePath, boundsOpts)
+        var inSample = 1
+        while (max(boundsOpts.outWidth / inSample, boundsOpts.outHeight / inSample) > maxDim * 2) {
+            inSample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = inSample }
+        val decoded = BitmapFactory.decodeFile(sourcePath, decodeOpts) ?: return sourcePath
         val scale = min(1f, maxDim.toFloat() / max(decoded.width, decoded.height))
         val bmp = if (scale < 1f) {
             Bitmap.createScaledBitmap(
@@ -84,66 +91,15 @@ class ImageCompressionService(private val context: Context) {
         } else {
             decoded
         }
+        if (bmp !== decoded) decoded.recycle()
 
-        val w = bmp.width
-        val h = bmp.height
-        val pixels = IntArray(w * h)
-        bmp.getPixels(pixels, 0, w, 0, 0, w, h)
-
-        // 1 & 2. RGB -> YCbCr color space conversion
-        val yPlane = DoubleArray(w * h)
-        val cbPlane = DoubleArray(w * h)
-        val crPlane = DoubleArray(w * h)
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val r = (c shr 16) and 0xFF
-            val g = (c shr 8) and 0xFF
-            val b = c and 0xFF
-            yPlane[i] = 0.299 * r + 0.587 * g + 0.114 * b - 128.0
-            cbPlane[i] = -0.168736 * r - 0.331264 * g + 0.5 * b
-            crPlane[i] = 0.5 * r - 0.418688 * g - 0.081312 * b
-        }
-
-        // 3, 4 & 5. 8x8 DCT -> Adaptive perceptual quantization -> ZigZag RLE + Huffman entropy stream
-        val qScale = if (quality < 50) 5000.0 / quality else 200.0 - 2.0 * quality
-        val entropyOut = ByteArrayOutputStream()
-        val block = DoubleArray(64)
-
-        for (by in 0 until h step 8) {
-            for (bx in 0 until w step 8) {
-                var sum = 0.0
-                var sumSq = 0.0
-                for (y in 0 until 8) {
-                    val py = min(by + y, h - 1)
-                    for (x in 0 until 8) {
-                        val px = min(bx + x, w - 1)
-                        val v = yPlane[py * w + px]
-                        block[y * 8 + x] = v
-                        sum += v
-                        sumSq += v * v
-                    }
-                }
-                val mean = sum / 64.0
-                val variance = max(0.0, sumSq / 64.0 - mean * mean)
-                // Adaptive perceptual factor: preserve detail in high-variance blocks
-                val adaptiveFactor = if (variance > 450.0) 0.85 else 1.10
-
-                val dct = forwardDct8x8(block)
-                val quant = IntArray(64)
-                for (i in 0 until 64) {
-                    val qStep = max(1.0, (lumQuantBase[i] * qScale * adaptiveFactor) / 100.0)
-                    quant[i] = (dct[i] / qStep).roundToInt()
-                }
-                encodeZigZagRleHuffman(quant, entropyOut)
-            }
-        }
-
-        // 6. Write compact compressed image file for Flutter Image.file rendering
+        // Write compact compressed image file for Flutter Image.file rendering
         val outDir = File(context.filesDir, "compressed_stamps").apply { mkdirs() }
         val outFile = File(outDir, "stamp_${System.currentTimeMillis()}.jpg")
         FileOutputStream(outFile).use { fos ->
-            bmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(40, 92), fos)
+            bmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(20, 92), fos)
         }
+        bmp.recycle()
         return outFile.absolutePath
     }
 

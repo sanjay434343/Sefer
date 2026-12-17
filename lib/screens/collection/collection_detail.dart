@@ -34,22 +34,27 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
   }
 
   Future<void> _load() async {
-    final all = await StampDb.instance.getCollectionPage(
-      filter: 'All',
-      limit: 1000,
-    );
-    final rows = kCollectionCategories.contains(widget.filter)
-        ? all.where((r) {
-            final storedCat = (r['category'] ?? '').toString();
-            final catId = kCollectionCategories.contains(storedCat)
-                ? storedCat
-                : inferCategoryFromDescription('${r['subject'] ?? ''} ${r['raw_description'] ?? ''}');
-            return catId == widget.filter;
-          }).toList()
-        : await StampDb.instance.getCollectionPage(
-            filter: widget.filter,
-            limit: 50,
-          );
+    late final List<Map<String, dynamic>> rows;
+    if (kCollectionCategories.contains(widget.filter)) {
+      final all = await StampDb.instance.getCollectionPage(
+        filter: 'All',
+        limit: 1000,
+      );
+      rows = all.where((r) {
+        final storedCat = (r['category'] ?? '').toString();
+        final catId = kCollectionCategories.contains(storedCat)
+            ? storedCat
+            : inferCategoryFromDescription(
+                '${r['subject'] ?? ''} ${r['raw_description'] ?? ''}',
+              );
+        return catId == widget.filter;
+      }).toList();
+    } else {
+      rows = await StampDb.instance.getCollectionPage(
+        filter: widget.filter,
+        limit: 50,
+      );
+    }
     if (mounted) {
       setState(() {
         _rows = rows;

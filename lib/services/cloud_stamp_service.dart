@@ -17,19 +17,21 @@ class CloudStampService {
   CloudStampService._();
   static final CloudStampService instance = CloudStampService._();
 
-  static const _cacheKey = 'cloud_explore_cache_v2';
-  static const _cacheTsKey = 'cloud_explore_cache_ts_v2';
+  String get _cacheKey => 'cloud_explore_cache_v2_${currentUser?.id ?? 'guest'}';
+  String get _cacheTsKey => 'cloud_explore_cache_ts_v2_${currentUser?.id ?? 'guest'}';
   static const _ttlMs = 30 * 60 * 1000; // 30 minutes heavy cache
   static const _pageSize = 20;
 
   final ValueNotifier<List<StampPost>> explorePosts =
       ValueNotifier<List<StampPost>>([]);
+  final ValueNotifier<bool> isLoadingMoreExplore = ValueNotifier<bool>(false);
 
   DateTime? _lastFetch;
   Future<List<StampPost>>? _inFlight;
   bool _loadingMore = false;
   bool hasMoreExplore = true;
   String? _cursorCreatedAt;
+  final Map<String, Map<String, String>> _profileCache = {};
 
   SupabaseClient get _client => Supabase.instance.client;
   User? get currentUser => _client.auth.currentUser;
@@ -57,9 +59,13 @@ class CloudStampService {
     );
   }
 
-  Future<void> signOut() => _client.auth.signOut();
+  Future<void> signOut() async {
+    _profileCache.clear();
+    _lastFetch = null;
+    await _client.auth.signOut();
+  }
 
-  /// Fetches global Explore stamps with 5-min memory + disk TTL cache
+  /// Fetches global Explore stamps with 30-min memory + disk TTL cache
   /// and in-flight deduplication.
   Future<List<StampPost>> fetchExplore({bool forceRefresh = false}) async {
     final now = DateTime.now();
@@ -94,7 +100,7 @@ class CloudStampService {
       var q = _client
           .from('stamps')
           .select(
-            'id, subject, country, year, denomination, category, colors, '
+            'id, user_id, subject, country, year, denomination, category, colors, '
             'style_id, texture_id, raw_description, image_url, lat, lng, '
             'likes_count, created_at',
           )
@@ -130,11 +136,12 @@ class CloudStampService {
   Future<void> fetchMoreExplore() async {
     if (_loadingMore || !hasMoreExplore || _cursorCreatedAt == null) return;
     _loadingMore = true;
+    isLoadingMoreExplore.value = true;
     try {
       var q = _client
           .from('stamps')
           .select(
-            'id, subject, country, year, denomination, category, colors, '
+            'id, user_id, subject, country, year, denomination, category, colors, '
             'style_id, texture_id, raw_description, image_url, lat, lng, '
             'likes_count, created_at',
           )
@@ -147,7 +154,12 @@ class CloudStampService {
           .order('created_at', ascending: false)
           .limit(_pageSize);
 
-      final more = (rows as List).map((r) => _rowToPost(r)).toList();
+      final more = (rows as List).map((r) {
+        final p = _rowToPost(r);
+        p.likeCount = (r['likes_count'] as num?)?.toInt() ?? 0;
+        return p;
+      }).toList();
+      await _applyCachedLikes(more);
       hasMoreExplore = more.length >= _pageSize;
       if (rows.isNotEmpty) {
         _cursorCreatedAt = (rows.last['created_at'] ?? '').toString();
@@ -156,6 +168,7 @@ class CloudStampService {
     } catch (_) {
     } finally {
       _loadingMore = false;
+      isLoadingMoreExplore.value = false;
     }
   }
 
@@ -163,6 +176,7 @@ class CloudStampService {
     final denom = int.tryParse('${r['denomination'] ?? '25'}') ?? 25;
     return StampPost(
       id: (r['id'] as num).toInt(),
+      userId: (r['user_id'] ?? '').toString(),
       imagePath: (r['image_url'] as String?)?.isNotEmpty == true
           ? r['image_url'] as String
           : null,
@@ -192,9 +206,12 @@ class CloudStampService {
       if (raw == null || raw.isEmpty) return null;
       final decoded = jsonDecode(raw) as List;
       _lastFetch = DateTime.fromMillisecondsSinceEpoch(ts);
-      return decoded
-          .map((e) => _rowToPost(Map<String, dynamic>.from(e as Map)))
-          .toList();
+      return decoded.map((e) {
+        final row = Map<String, dynamic>.from(e as Map);
+        final p = _rowToPost(row);
+        p.likeCount = (row['likes_count'] as num?)?.toInt() ?? 0;
+        return p;
+      }).toList();
     } catch (_) {
       return null;
     }
@@ -252,11 +269,35 @@ class CloudStampService {
     _lastFetch = null;
   }
 
+  /// Fetches a public collector's `full_name` and `username` from `profiles`,
+  /// using an in-memory cache to avoid redundant network reads.
+  Future<Map<String, String>?> fetchPublicProfile(String userId) async {
+    final id = userId.trim();
+    if (id.isEmpty) return null;
+    if (_profileCache.containsKey(id)) return _profileCache[id];
+    try {
+      final row = await _client
+          .from('profiles')
+          .select('full_name, username, avatar_url')
+          .eq('id', id)
+          .maybeSingle();
+      if (row != null) {
+        final profile = {
+          'name': (row['full_name'] ?? '').toString().trim(),
+          'username': (row['username'] ?? '').toString().trim(),
+          'avatar': (row['avatar_url'] ?? '').toString().trim(),
+        };
+        _profileCache[id] = profile;
+        return profile;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> _applyCachedLikes(List<StampPost> list) async {
-    final user = currentUser;
-    if (user == null) return;
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getStringList('liked_stamps_${user.id}') ?? const [];
+    final uid = currentUser?.id ?? 'guest';
+    final raw = prefs.getStringList('liked_stamps_$uid') ?? const [];
     final likedIds = raw.map(int.tryParse).whereType<int>().toSet();
     for (final p in list) {
       if (likedIds.contains(p.id)) {
@@ -266,13 +307,26 @@ class CloudStampService {
   }
 
   Future<void> syncMyLikeCounts() async {
+    await _applyCachedLikes(StampStore.posts.value);
     final user = currentUser;
-    if (user == null) return;
+    if (user == null) {
+      StampStore.update();
+      return;
+    }
     try {
       final rows = await _client
           .from('stamps')
           .select('id, subject, likes_count')
           .eq('user_id', user.id);
+      final likedRows = await _client
+          .from('stamp_likes')
+          .select('stamp_id')
+          .eq('user_id', user.id);
+      final cloudLikedIds = (likedRows as List)
+          .map((r) => (r['stamp_id'] as num?)?.toInt())
+          .whereType<int>()
+          .toSet();
+
       final byId = <int, int>{};
       final bySubject = <String, int>{};
       for (final r in (rows as List)) {
@@ -289,33 +343,63 @@ class CloudStampService {
           p.likeCount = c;
           changed = true;
         }
+        if (cloudLikedIds.contains(p.id) && !p.liked) {
+          p.liked = true;
+          changed = true;
+        }
+        if (p.liked && p.likeCount == 0) {
+          p.likeCount = 1;
+          changed = true;
+        }
       }
       if (changed) StampStore.update();
     } catch (_) {}
   }
 
+  /// Single entry-point to toggle like on any [StampPost] (self or Explore).
+  Future<void> toggleLikeForPost(StampPost post) async {
+    final nextLiked = !post.liked;
+    post.liked = nextLiked;
+    post.likeCount = (post.likeCount + (nextLiked ? 1 : -1)).clamp(0, 999999);
+    await toggleLike(post.id, nextLiked);
+  }
+
   Future<void> toggleLike(int stampId, bool like) async {
-    final user = currentUser;
-    // Live-notify all Explore listeners (Home, Map, Detail, etc.)
+    // Live-notify all Explore & Self listeners (Home, ProfileCollections, Detail)
     final list = explorePosts.value;
-    bool changed = false;
+    bool exploreChanged = false;
     for (final p in list) {
       if (p.id == stampId) {
         if (p.liked != like) {
           p.liked = like;
           p.likeCount = (p.likeCount + (like ? 1 : -1)).clamp(0, 999999);
         }
-        changed = true;
+        exploreChanged = true;
         break;
       }
     }
-    if (changed) {
+    if (exploreChanged) {
       explorePosts.value = List.of(list);
     }
 
-    if (user == null) return;
+    bool localChanged = false;
+    for (final p in StampStore.posts.value) {
+      if (p.id == stampId) {
+        if (p.liked != like) {
+          p.liked = like;
+          p.likeCount = (p.likeCount + (like ? 1 : -1)).clamp(0, 999999);
+        }
+        localChanged = true;
+        break;
+      }
+    }
+    if (localChanged) {
+      StampStore.update();
+    }
+
+    final user = currentUser;
     final prefs = await SharedPreferences.getInstance();
-    final key = 'liked_stamps_${user.id}';
+    final key = 'liked_stamps_${user?.id ?? 'guest'}';
     final current = (prefs.getStringList(key) ?? const []).toSet();
     if (like) {
       current.add('$stampId');
@@ -324,6 +408,7 @@ class CloudStampService {
     }
     await prefs.setStringList(key, current.toList());
 
+    if (user == null) return;
     try {
       if (like) {
         await _client.from('stamp_likes').upsert({

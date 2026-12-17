@@ -37,7 +37,7 @@ class RarityService {
   }
 
   static double conditionScore(String condition) {
-    switch (condition.toLowerCase()) {
+    switch (condition.trim().toLowerCase()) {
       case 'mint':
         return 100.0;
       case 'lightly used':
@@ -53,7 +53,7 @@ class RarityService {
   }
 
   static double variantScore(String variant) {
-    switch (variant.toLowerCase()) {
+    switch (variant.trim().toLowerCase()) {
       case 'error':
       case 'known error':
         return 100.0;

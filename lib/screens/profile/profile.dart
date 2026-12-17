@@ -11,6 +11,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../db/stamp_db.dart';
 import '../../models/stamp_post.dart';
 import '../../services/cloud_stamp_service.dart';
+import '../../widget/avatar_crop_dialog/avatar_crop_dialog.dart';
+import '../../widget/sefer_ui/sefer_ui.dart';
+import '../../widget/stamp_grid/stamp_grid.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -23,6 +26,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   static const _channel = MethodChannel('com.example.sefer/embedding');
   bool _soundOn = true;
   bool _hapticOn = true;
+  int _tab = 0; // 0 = Posts, 1 = Settings
   String _status = '';
 
   @override
@@ -103,9 +107,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     await StampStore.loadFromDb();
     if (mounted) {
       final savedKb = (savedBytes / 1024).toStringAsFixed(1);
-      setState(
-        () => _status = 'Compressed $count stamps (saved $savedKb KB).',
-      );
+      setState(() => _status = 'Compressed $count stamps (saved $savedKb KB).');
     }
   }
 
@@ -169,19 +171,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final user = Supabase.instance.client.auth.currentUser;
     final email = user?.email ?? 'Not signed in';
-    final metaName = (user?.userMetadata?['full_name'] ??
-            user?.userMetadata?['name'])
-        ?.toString()
-        .trim();
+    final metaName =
+        (user?.userMetadata?['full_name'] ?? user?.userMetadata?['name'])
+            ?.toString()
+            .trim();
     final displayName = (metaName != null && metaName.isNotEmpty)
         ? metaName
         : (user?.email != null ? user!.email!.split('@').first : 'Collector');
     final initial = displayName.isNotEmpty ? displayName[0].toUpperCase() : 'S';
-    final avatarUrl = (user?.userMetadata?['avatar_url'] ??
-            user?.userMetadata?['picture'])
-        ?.toString()
-        .trim();
-    final hasAvatar = avatarUrl != null && avatarUrl.isNotEmpty;
+    final avatarUrl =
+        (user?.userMetadata?['avatar_url'] ?? user?.userMetadata?['picture'])
+            ?.toString()
+            .trim();
 
     final tiles = [
       (
@@ -226,6 +227,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
         subtitle: 'View app tour',
         onTap: () => context.push('/onboarding'),
       ),
+      (
+        icon: Icons.person_outline_rounded,
+        title: 'User Info',
+        subtitle: 'Edit your details',
+        onTap: () => context.push('/user-info'),
+      ),
+      (
+        icon: Icons.grid_view_rounded,
+        title: 'Collector Profile',
+        subtitle: 'My stamps & stats',
+        onTap: () => context.push('/profile-collections'),
+      ),
+      (
+        icon: Icons.check_circle_outline_rounded,
+        title: 'All Set',
+        subtitle: 'View ready screen',
+        onTap: () => context.push('/all-set'),
+      ),
     ];
 
     return Scaffold(
@@ -261,20 +280,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 26,
-                  backgroundColor: ink,
-                  backgroundImage: hasAvatar ? NetworkImage(avatarUrl) : null,
-                  child: hasAvatar
-                      ? null
-                      : Text(
-                          initial,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 18,
-                          ),
-                        ),
+                GestureDetector(
+                  onTap: () async {
+                    final path = await pickCropAndCompressAvatar(context);
+                    if (path == null || !mounted) return;
+                    final existing = await StampDb.instance.getUserProfile();
+                    await StampDb.instance.saveUserProfile(
+                      name: existing?['name'] ?? displayName,
+                      username: existing?['username'] ?? '',
+                      sources: const [],
+                      avatarPath: path,
+                    );
+                    if (mounted) setState(() {});
+                  },
+                  child: SeferAvatar(
+                    avatar: avatarUrl ?? '',
+                    initial: initial,
+                    size: 52,
+                    fontSize: 22,
+                  ),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -310,177 +334,164 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
 
-          // 2-column hairline grid of actions
-          GridView.builder(
-            padding: EdgeInsets.zero,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: tiles.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              childAspectRatio: 1.45,
-            ),
-            itemBuilder: (context, i) {
-              final t = tiles[i];
-              final isLeft = i % 2 == 0;
-              return Material(
-                color: Colors.white,
-                child: InkWell(
-                  onTap: t.onTap,
-                  child: Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        right: isLeft
-                            ? const BorderSide(color: line)
-                            : BorderSide.none,
-                        bottom: const BorderSide(color: line),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Icon(t.icon, color: accent, size: 22),
-                            Icon(
-                              Icons.arrow_outward_rounded,
-                              size: 15,
-                              color: ink.withValues(alpha: 0.35),
-                            ),
-                          ],
-                        ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              t.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: ink,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              t.subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: ink.withValues(alpha: 0.55),
-                                fontSize: 11.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+          // 4-column stats bar + 2-tab switcher (Posts | Settings)
+          ValueListenableBuilder<List<StampPost>>(
+            valueListenable: StampStore.posts,
+            builder: (context, posts, _) {
+              final sorted = List<StampPost>.from(posts)
+                ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+              final uniqueKeys = sorted
+                  .map(
+                    (p) =>
+                        '${p.subject.trim().toLowerCase()}|${p.country.trim().toLowerCase()}',
+                  )
+                  .toSet();
+              final total = sorted.length;
+              final uniqueCount = uniqueKeys.length;
+              final dupCount = (total - uniqueCount).clamp(0, total);
+              final totalLikes = sorted.fold<int>(
+                0,
+                (sum, p) => sum + p.likeCount,
+              );
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  StampStatsBar(
+                    total: total,
+                    uniqueCount: uniqueCount,
+                    duplicates: dupCount,
+                    likes: totalLikes,
                   ),
-                ),
+                  Row(
+                    children: [
+                      for (final t in [(0, 'Posts'), (1, 'Settings')])
+                        Expanded(
+                          child: InkWell(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _tab = t.$1);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: _tab == t.$1 ? ink : Colors.white,
+                                border: Border(
+                                  left: t.$1 == 1
+                                      ? const BorderSide(color: line)
+                                      : BorderSide.none,
+                                  bottom: const BorderSide(color: line),
+                                ),
+                              ),
+                              child: Text(
+                                t.$2,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.3,
+                                  color: _tab == t.$1
+                                      ? Colors.white
+                                      : ink.withValues(alpha: 0.65),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (_tab == 0)
+                    sorted.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 48),
+                            child: Center(
+                              child: Text(
+                                'No stamps yet',
+                                style: TextStyle(
+                                  color: ink.withValues(alpha: 0.5),
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ),
+                          )
+                        : GridView.builder(
+                            padding: EdgeInsets.zero,
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            gridDelegate: kStampGridDelegate,
+                            itemCount: sorted.length,
+                            itemBuilder: (context, i) {
+                              final post = sorted[i];
+                              final year = post.year.isNotEmpty
+                                  ? post.year
+                                  : '${post.createdAt.year}';
+                              final title = post.subject.isNotEmpty
+                                  ? '${post.subject} ($year)'
+                                  : 'Stamp #${post.id} ($year)';
+                              return StampGridCard(
+                                index: i,
+                                title: title,
+                                imagePath: post.imagePath,
+                                stampTitle: post.subject.isNotEmpty
+                                    ? post.subject
+                                    : 'STAMP #${post.id}',
+                                country: post.country,
+                                year: year,
+                                secondary: '${post.val}',
+                                styleId: post.styleId,
+                                textureId: post.textureId,
+                                liked: post.liked,
+                                likeCount: post.likeCount,
+                                onTap: () => context.push(
+                                  '/stamp/${post.id}',
+                                  extra: post.toDetailExtra(),
+                                ),
+                                onDoubleTap: () {
+                                  HapticFeedback.lightImpact();
+                                  CloudStampService.instance.toggleLikeForPost(
+                                    post,
+                                  );
+                                },
+                                onLikeTap: () {
+                                  HapticFeedback.lightImpact();
+                                  CloudStampService.instance.toggleLikeForPost(
+                                    post,
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                ],
               );
             },
           ),
 
-          // Preferences grid row
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    border: Border(
-                      right: BorderSide(color: line),
-                      bottom: BorderSide(color: line),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Sound',
-                        style: TextStyle(
-                          color: ink,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Switch.adaptive(
-                        value: _soundOn,
-                        activeTrackColor: accent,
-                        onChanged: (v) async {
-                          setState(() => _soundOn = v);
-                          final prefs = await SharedPreferences.getInstance();
-                          await prefs.setBool('sound_on', v);
-                        },
-                      ),
-                    ],
-                  ),
+          if (_tab == 1) ...[
+            // 2-column hairline grid of actions
+            GridView.builder(
+                padding: EdgeInsets.zero,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: tiles.length,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  childAspectRatio: 1.45,
                 ),
-              ),
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  decoration: const BoxDecoration(
+                itemBuilder: (context, i) {
+                  final t = tiles[i];
+                  final isLeft = i % 2 == 0;
+                  return Material(
                     color: Colors.white,
-                    border: Border(bottom: BorderSide(color: line)),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Haptics',
-                        style: TextStyle(
-                          color: ink,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Switch.adaptive(
-                        value: _hapticOn,
-                        activeTrackColor: accent,
-                        onChanged: (v) async {
-                          setState(() => _hapticOn = v);
-                          final prefs = await SharedPreferences.getInstance();
-                          await prefs.setBool('haptic_on', v);
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          // Log Out square grid card (same proportions as Collection Stats)
-          Row(
-            children: [
-              Expanded(
-                child: AspectRatio(
-                  aspectRatio: 1.45,
-                  child: Material(
-                    color: Colors.red.shade50,
                     child: InkWell(
-                      onTap: () async {
-                        await CloudStampService.instance.signOut();
-                        if (context.mounted) context.go('/login');
-                      },
+                      onTap: t.onTap,
                       child: Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
                           border: Border(
-                            right: BorderSide(color: Colors.red.shade200),
-                            bottom: BorderSide(color: Colors.red.shade200),
+                            right: isLeft
+                                ? const BorderSide(color: line)
+                                : BorderSide.none,
+                            bottom: const BorderSide(color: line),
                           ),
                         ),
                         child: Column(
@@ -490,38 +501,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Icon(
-                                  Icons.logout_rounded,
-                                  color: Colors.red,
-                                  size: 22,
-                                ),
+                                Icon(t.icon, color: accent, size: 22),
                                 Icon(
                                   Icons.arrow_outward_rounded,
                                   size: 15,
-                                  color: Colors.red.withValues(alpha: 0.55),
+                                  color: ink.withValues(alpha: 0.35),
                                 ),
                               ],
                             ),
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Log Out',
+                                Text(
+                                  t.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: Colors.red,
+                                  style: const TextStyle(
+                                    color: ink,
                                     fontSize: 14,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'Sign out of account',
+                                  t.subtitle,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    color: Colors.red.withValues(alpha: 0.7),
+                                    color: ink.withValues(alpha: 0.55),
                                     fontSize: 11.5,
                                   ),
                                 ),
@@ -531,21 +538,177 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
                     ),
+                  );
+                },
+              ),
+
+              // Preferences grid row
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        border: Border(
+                          right: BorderSide(color: line),
+                          bottom: BorderSide(color: line),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Sound',
+                            style: TextStyle(
+                              color: ink,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: _soundOn,
+                            activeTrackColor: accent,
+                            onChanged: (v) async {
+                              setState(() => _soundOn = v);
+                              final prefs =
+                                  await SharedPreferences.getInstance();
+                              await prefs.setBool('sound_on', v);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        border: Border(bottom: BorderSide(color: line)),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Haptics',
+                            style: TextStyle(
+                              color: ink,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: _hapticOn,
+                            activeTrackColor: accent,
+                            onChanged: (v) async {
+                              setState(() => _hapticOn = v);
+                              final prefs =
+                                  await SharedPreferences.getInstance();
+                              await prefs.setBool('haptic_on', v);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              // Log Out square grid card (same proportions as Collection Stats)
+              Row(
+                children: [
+                  Expanded(
+                    child: AspectRatio(
+                      aspectRatio: 1.45,
+                      child: Material(
+                        color: Colors.red.shade50,
+                        child: InkWell(
+                          onTap: () async {
+                            await CloudStampService.instance.signOut();
+                            if (context.mounted) context.go('/login');
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              border: Border(
+                                right: BorderSide(color: Colors.red.shade200),
+                                bottom: BorderSide(color: Colors.red.shade200),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Icon(
+                                      Icons.logout_rounded,
+                                      color: Colors.red,
+                                      size: 22,
+                                    ),
+                                    Icon(
+                                      Icons.arrow_outward_rounded,
+                                      size: 15,
+                                      color: Colors.red.withValues(alpha: 0.55),
+                                    ),
+                                  ],
+                                ),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Log Out',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: Colors.red,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Sign out of account',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: Colors.red.withValues(
+                                          alpha: 0.7,
+                                        ),
+                                        fontSize: 11.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const Expanded(child: SizedBox()),
+                ],
+              ),
+
+              if (_status.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                  child: Text(
+                    _status,
+                    style: const TextStyle(color: accent, fontSize: 13),
                   ),
                 ),
-              ),
-              const Expanded(child: SizedBox()),
             ],
-          ),
-
-          if (_status.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-              child: Text(
-                _status,
-                style: const TextStyle(color: accent, fontSize: 13),
-              ),
-            ),
         ],
       ),
     );

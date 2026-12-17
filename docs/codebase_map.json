@@ -1,0 +1,417 @@
+{
+  "app": "Sefer",
+  "generated_at": "2026-12-17",
+  "layers": {
+    "core": [
+      {
+        "path": "lib/main.dart",
+        "name": "main.dart",
+        "how_it_works": "App entry point: initializes Flutter bindings & Supabase, listens to auth state changes to reset local SQLite and refresh Explore, configures GoRouter with directional tab slides, and launches MyApp.",
+        "functions": [
+          "main() - initializes Supabase, auth listener, StampStore, and runs MyApp",
+          "_tabSlidePage(child, state, tabIndex) - directional horizontal slide transition for ShellRoute tabs",
+          "_slidePage(child, state) - right-to-left slide transition for pushed routes",
+          "MyApp.build(context) - configures MaterialApp.router with #F7F6F2 theme"
+        ],
+        "edge_cases": [
+          "Auth listener wrapped in try/catch to avoid unhandled async exceptions",
+          "Supabase anonKey hardcoded (publishable key)"
+        ]
+      },
+      {
+        "path": "lib/models/stamp_post.dart",
+        "name": "stamp_post.dart",
+        "how_it_works": "Defines StampPost data model, keyword-based category inference (inferCategoryFromDescription), and StampStore global ValueNotifier synced with SQLite.",
+        "functions": [
+          "inferCategoryFromDescription(text) - scores 16 categories by keyword frequency",
+          "StampPost.extractSettingLocation(raw) - parses 'setting:' line from AI description",
+          "StampPost.toDetailExtra({isExplore, fallbackSubject}) - builds canonical /stamp/:id route payload",
+          "StampStore.loadFromDb() - loads user stamps from SQLite (clears list when empty)",
+          "StampStore.add(post) - prepends stamp and persists to StampDb",
+          "StampStore.update() - notifies ValueNotifier listeners"
+        ],
+        "edge_cases": [
+          "Fixed loadFromDb() to clear posts.value = [] when DB is empty on user switch"
+        ]
+      },
+      {
+        "path": "lib/db/stamp_db.dart",
+        "name": "stamp_db.dart",
+        "how_it_works": "Singleton SQLite manager storing per-user stamps, user_stamps, quantized int8 embeddings, rarity_scores, albums, wishlist, user_profile, and FTS5 search indexes, plus Supabase profile/avatar sync.",
+        "functions": [
+          "database - opens per-user SQLite DB",
+          "getUserProfile() - reads local user_profile or Supabase userMetadata",
+          "isUsernameAvailable(username) - checks Supabase profiles (excluding current user)",
+          "saveUserProfile(...) - saves local profile, uploads 512x512 avatar with cache-busting, upserts Supabase profiles",
+          "findSimilarStamps(...) - 3-band pHash + int8 cosine similarity search",
+          "saveNewStamp(...) / markDuplicate(...) - persists stamp, embedding, and rarity",
+          "getCollectionPage(...) / searchStamps(...) / searchByEmbedding(...) - queries & FTS5 search",
+          "getStats() / exportCsv() / clearAllData() - analytics, CSV export, reset"
+        ],
+        "edge_cases": [
+          "Fixed isUsernameAvailable() to exclude current user so re-saving own username works",
+          "Added cache-busting ?v=<ts> on uploaded avatar URLs"
+        ]
+      },
+      {
+        "path": "lib/services/cloud_stamp_service.dart",
+        "name": "cloud_stamp_service.dart",
+        "how_it_works": "Singleton Supabase service for auth, keyset-paginated Explore feed with per-user 30-min cache, public profile caching, stamp uploads, and unified like/unlike + count sync.",
+        "functions": [
+          "signUp / signIn / signOut - Supabase auth & cache clearing",
+          "fetchExplore({forceRefresh}) / fetchMoreExplore() - paginated public stamps with per-user disk cache",
+          "uploadStamp(...) - uploads compressed image to Storage & inserts stamps row",
+          "fetchPublicProfile(userId) - cached lookup of public collector name/username/avatar",
+          "syncMyLikeCounts() - syncs self stamp like counts & liked IDs",
+          "toggleLikeForPost(post) / toggleLike(stampId, like) - unified optimistic like/unlike across Explore & Myself"
+        ],
+        "edge_cases": [
+          "Scoped Explore disk cache per userId; cleared _profileCache on signOut",
+          "Removed redundant client-side stamps.likes_count update (handled by Postgres trigger trg_sync_stamp_likes_count)"
+        ]
+      },
+      {
+        "path": "lib/services/rarity_service.dart",
+        "name": "rarity_service.dart",
+        "how_it_works": "Pure-Dart philatelic rarity calculator combining print run (45%), age (15%), condition (15%), and variant (25%) into a 0-100 score, tier, and JSON breakdown.",
+        "functions": [
+          "catalogScore(printRun) - logarithmic print-run rarity",
+          "ageScore(issueYear) - age-based score",
+          "conditionScore(condition) / variantScore(variant) - trimmed case-insensitive lookup",
+          "compute(...) - returns RarityResult"
+        ],
+        "edge_cases": [
+          "Added .trim() to conditionScore and variantScore"
+        ]
+      }
+    ],
+    "widgets": [
+      {
+        "path": "lib/widget/sefer_ui/sefer_ui.dart",
+        "name": "sefer_ui.dart",
+        "how_it_works": "Shared editorial UI primitives: SeferShimmer, SeferAvatar (network/file/initial), and StampStatsBar (Total/Unique/Duplicates/Likes).",
+        "functions": [
+          "SeferShimmer - reusable animated gradient skeleton",
+          "SeferAvatar - square editorial avatar with error fallback",
+          "StampStatsBar - 4-column stats bar"
+        ],
+        "edge_cases": [
+          "Consolidated 3 duplicate shimmers, 4 duplicate avatars, and 2 duplicate stats bars"
+        ]
+      },
+      {
+        "path": "lib/widget/textured_stamp/textured_stamp.dart",
+        "name": "textured_stamp.dart",
+        "how_it_works": "Renders a perforated postage stamp with style palettes, GLSL fragment-shader + procedural paper textures, postmark cancellation, and _NetworkStampGate whole-card shimmer.",
+        "functions": [
+          "stampStyleById / stampTextureById - style & texture registries",
+          "TexturedStamp.build - renders perforated stamp with shader & image",
+          "_NetworkStampGate - pre-resolves network image and shows perforated SeferShimmer until ready",
+          "_StampTexturePainter - paints shader & procedural paper grain"
+        ],
+        "edge_cases": [
+          "Added errorBuilder to Image.asset & Image.file; guarded empty imagePath",
+          "Fixed _StampTexturePainter.shouldRepaint to check shader != oldDelegate.shader"
+        ]
+      },
+      {
+        "path": "lib/widget/stamp_grid/stamp_grid.dart",
+        "name": "stamp_grid.dart",
+        "how_it_works": "2-column editorial grid delegate (kStampGridDelegate), pressable StampGridCard, and StampGridShimmerCard.",
+        "functions": [
+          "StampGridCard.build - press-scale card with TexturedStamp & optional like counter",
+          "StampGridShimmerCard.build - skeleton card using SeferShimmer"
+        ],
+        "edge_cases": [
+          "Moved onTap from onTapUp to GestureDetector.onTap so double-tap doesn't also push detail",
+          "Removed duplicate inner StampReveal"
+        ]
+      },
+      {
+        "path": "lib/widget/avatar_crop_dialog/avatar_crop_dialog.dart",
+        "name": "avatar_crop_dialog.dart",
+        "how_it_works": "1:1 rule-of-thirds grid cropper exporting 512x512 PNG and compressing via native channel to <=22 KB.",
+        "functions": [
+          "pickCropAndCompressAvatar(context) - picks, crops, compresses, and cleans temp files",
+          "AvatarCropDialog._save512() - rasterizes RepaintBoundary at 512x512",
+          "_CropGridPainter.paint() - draws 1/3 & 2/3 grid lines"
+        ],
+        "edge_cases": [
+          "Reset _saving = false on early null returns; added errorBuilder & temp file cleanup"
+        ]
+      },
+      {
+        "path": "lib/widget/floating_nav_bar/floating_nav_bar.dart",
+        "name": "floating_nav_bar.dart",
+        "how_it_works": "Floating bottom pill nav bar for Home, Collection, Calendar, Map, plus StampCam button.",
+        "functions": [
+          "FloatingNavBar.build - positions pill bar & camera button",
+          "_NavPillItem - press-scale & haptic tab item"
+        ],
+        "edge_cases": [
+          "Camera button lacks press scale/haptic debounce"
+        ]
+      },
+      {
+        "path": "lib/widget/main_layout/main_layout.dart",
+        "name": "main_layout.dart",
+        "how_it_works": "ShellRoute wrapper overlaying FloatingNavBar over the 4 main tabs.",
+        "functions": [
+          "MainLayout.build - Stack with child & FloatingNavBar"
+        ],
+        "edge_cases": []
+      },
+      {
+        "path": "lib/widget/stamp_reveal/stamp_reveal.dart",
+        "name": "stamp_reveal.dart",
+        "how_it_works": "Staggered fade/slide/scale entrance animation wrapper.",
+        "functions": [
+          "StampRevealState.initState - schedules delayed AnimationController.forward()"
+        ],
+        "edge_cases": []
+      }
+    ],
+    "screens": [
+      {
+        "path": "lib/screens/splash/splash.dart",
+        "name": "splash.dart",
+        "how_it_works": "Plays 1.8s perforated stamp + compass animation while resolving onboarding, Supabase auth, and permissions.",
+        "functions": [
+          "_run(reduceMotion) - awaits animation + _resolveRoute",
+          "_resolveRoute() - routes to /onboarding, /login, /permission, or /home",
+          "_StampPainter - draws animated stamp emblem"
+        ],
+        "edge_cases": ["Removed unused _tagline field"]
+      },
+      {
+        "path": "lib/screens/onboarding/onboarding.dart",
+        "name": "onboarding.dart",
+        "how_it_works": "5-screen animated editorial onboarding (scrolling mock grid, StampCam hero, archive fan/drop, S-loop map, AI shield flip) with haptic feedback.",
+        "functions": [
+          "_finish() - saves onboarding_done = true and goes to /login",
+          "_next() - advances PageView or finishes"
+        ],
+        "edge_cases": ["Re-opening from Profile routes to /login on finish"]
+      },
+      {
+        "path": "lib/screens/login/login.dart",
+        "name": "login.dart",
+        "how_it_works": "Editorial grid Sign In / Sign Up screen backed by Supabase with breathing logo and 3D flipping mock stamp.",
+        "functions": [
+          "_submit() - signs in or signs up via CloudStampService",
+          "_FlipStamp - periodic 3D Y-axis flip with motion blur"
+        ],
+        "edge_cases": ["Always routes to /permission after login"]
+      },
+      {
+        "path": "lib/screens/permission/permission.dart",
+        "name": "permission.dart",
+        "how_it_works": "Checks and requests Camera, Photos/Storage, and Location permissions, then routes to /home or /user-info.",
+        "functions": [
+          "_checkStatus() / _requestAll() - checks and requests OS permissions"
+        ],
+        "edge_cases": ["No openAppSettings() fallback for permanently denied permissions"]
+      },
+      {
+        "path": "lib/screens/user_info/user_info.dart",
+        "name": "user_info.dart",
+        "how_it_works": "4-page PageView collecting discovery sources (multi-select with brand logos), 512x512 avatar + name + debounced unique username, age group, and gender.",
+        "functions": [
+          "_onUsernameChanged() - 500ms debounced availability check",
+          "_pickAndCropAvatar() - calls pickCropAndCompressAvatar",
+          "_next() - validates & saves profile to SQLite + Supabase, then goes to /all-set"
+        ],
+        "edge_cases": [
+          "Locked PageView with NeverScrollableScrollPhysics() so name/username cannot be bypassed by swiping",
+          "Wrapped _NamePage in SingleChildScrollView & added try/finally around saveUserProfile"
+        ]
+      },
+      {
+        "path": "lib/screens/all_set/all_set.dart",
+        "name": "all_set.dart",
+        "how_it_works": "Displays issued passport card (avatar, name, @username) and staggered animated readiness checklist (Sefer Ready, Model Ready, Map Ready).",
+        "functions": [
+          "AllSetScreenState.build - renders passport card, animated checklist, and Start Exploring button"
+        ],
+        "edge_cases": ["Cached _profileFuture in initState() & reused SeferAvatar"]
+      },
+      {
+        "path": "lib/screens/home/home.dart",
+        "name": "home.dart",
+        "how_it_works": "Main feed toggling between Explore (cloud public stamps) and Myself (local stamps) with pull-to-refresh, pagination shimmers, and liking.",
+        "functions": [
+          "_onScroll() - triggers fetchMoreExplore or increments _meLimit",
+          "_openDetail(post) - pushes /stamp/:id with post.toDetailExtra",
+          "_toggleLike(post) - calls CloudStampService.toggleLikeForPost"
+        ],
+        "edge_cases": ["Fixed posts.isEmpty check so Explore still loads when local Myself list is empty"]
+      },
+      {
+        "path": "lib/screens/collection/collection.dart",
+        "name": "collection.dart",
+        "how_it_works": "2-column grid of 17 category folder pockets with counts and peeking stamp thumbnails.",
+        "functions": [
+          "_loadCounts() - groups local stamps by category"
+        ],
+        "edge_cases": ["Loads in initState(); does not listen to StampStore.posts"]
+      },
+      {
+        "path": "lib/screens/collection/collection_detail.dart",
+        "name": "collection_detail.dart",
+        "how_it_works": "2-column StampGridCard list filtered by category or special filter.",
+        "functions": [
+          "_load() - loads category or special-filter stamps from StampDb"
+        ],
+        "edge_cases": ["Eliminated redundant double query when widget.filter is not a category"]
+      },
+      {
+        "path": "lib/screens/calendar/calendar.dart",
+        "name": "calendar.dart",
+        "how_it_works": "Monthly calendar grid with compact stamp thumbnails on active days and a 2-column StampGridCard list below.",
+        "functions": [
+          "_showStampModal(post) - pushes /stamp/:id with post.toDetailExtra",
+          "_AnimatedGlobeEmpty - interactive rotating globe empty state"
+        ],
+        "edge_cases": ["Fixed invisible white-on-cream grid lines & weekday borders"]
+      },
+      {
+        "path": "lib/screens/map/map.dart",
+        "name": "map.dart",
+        "how_it_works": "3D MapLibre map with projected TexturedStamp markers for Nearby (Explore) and Myself, paired with a DraggableScrollableSheet.",
+        "functions": [
+          "_onMapCreated / _onControllerChanged - projects lat/lng to screen coordinates",
+          "_switchMapMode / _flyToStamp - switches Nearby/Myself and animates camera"
+        ],
+        "edge_cases": ["Fixed anonymous listener leak in dispose()"]
+      },
+      {
+        "path": "lib/screens/search/search.dart",
+        "name": "search.dart",
+        "how_it_works": "Searches public Supabase stamps by debounced text + category chips, or by photo via ParticleImage scan + AI keyword extraction.",
+        "functions": [
+          "_searchText(q) - queries public stamps in Supabase",
+          "_searchByPhoto() - runs native describeImage and queries public stamps"
+        ],
+        "edge_cases": [
+          "Added 350ms debounce + PostgREST filter sanitization",
+          "Fixed denomination display (was reading postage_val instead of denomination)"
+        ]
+      },
+      {
+        "path": "lib/screens/stamp_cam/stamp_cam.dart",
+        "name": "stamp_cam.dart",
+        "how_it_works": "Full-screen camera with perforated stamp viewfinder, 3D spring-physics style stack, particle/sound/haptic capture, and background AI analysis.",
+        "functions": [
+          "_cutFromCamera / _pickPhoto / _startCutWithImage - captures & animates stamp punch",
+          "_describeStamp - runs native analyzeStamp + similarity check and pushes /review"
+        ],
+        "edge_cases": ["Removed unused dart:typed_data import"]
+      },
+      {
+        "path": "lib/screens/review/review.dart",
+        "name": "review.dart",
+        "how_it_works": "3D-tilting stamp preview with editable title/condition/category, public toggle, 3D texture filmstrip, and save/upload.",
+        "functions": [
+          "_saveAsNew() - saves to StampDb, updates StampStore, uploads to Supabase if public"
+        ],
+        "edge_cases": ["Contains unused _linkAsDuplicate -> /duplicates route"]
+      },
+      {
+        "path": "lib/screens/stamp_detail/stamp_detail.dart",
+        "name": "stamp_detail.dart",
+        "how_it_works": "Displays stamp description, collector profile card, draggable 3D-shining TexturedStamp, metadata grid, color swatches, and like button.",
+        "functions": [
+          "_loadProfile() - fetches uploader or self profile",
+          "build() - renders detail layout with SeferAvatar & unified toggleLike"
+        ],
+        "edge_cases": ["Initialized _liked/_likeCount from widget.data & removed unused _showAllInfoDialog"]
+      },
+      {
+        "path": "lib/screens/profile/profile.dart",
+        "name": "profile.dart",
+        "how_it_works": "User profile header (tap-to-crop avatar), 4-column stats bar, and Posts | Settings tab switcher.",
+        "functions": [
+          "_syncAllToCloud / _exportCsv / _testCompression / _compressAllStamps"
+        ],
+        "edge_cases": ["Removed duplicated stats/tab block inside _tab == 1; reused SeferAvatar & StampStatsBar"]
+      },
+      {
+        "path": "lib/screens/profile_collections/profile_collections.dart",
+        "name": "profile_collections.dart",
+        "how_it_works": "Shows self or public collector profile, 4-column stats bar, and sorted 2-column StampGridCard grid with likes.",
+        "functions": [
+          "_loadProfile() - cached Future loading self or public profile",
+          "_toggleLike(post) - calls CloudStampService.toggleLikeForPost"
+        ],
+        "edge_cases": ["Cached _profileFuture in initState(); reused SeferAvatar & StampStatsBar"]
+      },
+      {
+        "path": "lib/screens/stats/stats.dart",
+        "name": "stats.dart",
+        "how_it_works": "Displays local SQLite collection totals, duplicates, rarity tiers, and top countries.",
+        "functions": ["_load() - calls StampDb.instance.getStats()"],
+        "edge_cases": ["Uses legacy dark theme"]
+      },
+      {
+        "path": "lib/screens/profile/ai_model_screen.dart",
+        "name": "ai_model_screen.dart",
+        "how_it_works": "Downloads or deletes on-device AI model & word data via MethodChannel.",
+        "functions": ["_run(method, label) - invokes native method channel"],
+        "edge_cases": []
+      }
+    ],
+    "android": [
+      {
+        "path": "android/app/src/main/kotlin/com/example/sefer/MainActivity.kt",
+        "name": "MainActivity.kt",
+        "how_it_works": "FlutterActivity exposing MethodChannel('com.example.sefer/embedding') and EventChannel('com.example.sefer/download_progress') for AI, compression, audio/haptics, and location.",
+        "functions": [
+          "configureFlutterEngine - registers method & event channels",
+          "onDestroy - closes synth & tool safely"
+        ],
+        "edge_cases": ["Guarded ::synth.isInitialized and ::tool.isInitialized in onDestroy()"]
+      },
+      {
+        "path": "android/app/src/main/kotlin/com/example/sefer/ImageCompressionService.kt",
+        "name": "ImageCompressionService.kt",
+        "how_it_works": "Downsamples large images with inJustDecodeBounds + inSampleSize, scales to <=720px, compresses to JPEG, and recycles bitmaps.",
+        "functions": [
+          "compressImage(sourcePath, quality) - downsamples, scales, compresses, and recycles"
+        ],
+        "edge_cases": ["Removed dead 8x8 DCT/YCbCr/ZigZag loop and added OOM-safe inSampleSize + recycle()"]
+      },
+      {
+        "path": "android/app/src/main/kotlin/com/example/sefer/StampSynth.kt",
+        "name": "StampSynth.kt",
+        "how_it_works": "Procedural PCM AudioTrack sound synthesizer (shutter, zip, tick, rip, thud, ding) and Vibrator wrapper.",
+        "functions": [
+          "playShutter / playZip / playTick / playRip / playThud / playDing / vibrate / close"
+        ],
+        "edge_cases": ["Rapid playTick calls allocate multiple AudioTrack instances"]
+      }
+    ],
+    "assets": [
+      {
+        "path": "shaders/stamp_paper.frag",
+        "name": "stamp_paper.frag",
+        "how_it_works": "GLSL fragment shader computing procedural cotton-paper heightfield normals and Blinn-Phong specular/diffuse lighting.",
+        "functions": ["hash21", "paperHeight", "main"],
+        "edge_cases": []
+      },
+      {
+        "path": "assets/images/logo/logo.png",
+        "name": "logo.png",
+        "how_it_works": "Sefer black-and-white perforated stamp emblem used in LoginScreen and README.",
+        "functions": [],
+        "edge_cases": []
+      },
+      {
+        "path": "assets/images/mock/*.jpg",
+        "name": "mock/ (20 city photos)",
+        "how_it_works": "20 bundled 240x300 city photos used in OnboardingScreen and LoginScreen.",
+        "functions": [],
+        "edge_cases": []
+      }
+    ]
+  }
+}

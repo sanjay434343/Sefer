@@ -231,9 +231,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        synth.close()
+        if (::synth.isInitialized) synth.close()
         worker.execute {
-            tool.close()
+            if (::tool.isInitialized) tool.close()
             worker.shutdown()
         }
     }

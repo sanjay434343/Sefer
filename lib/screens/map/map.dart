@@ -78,16 +78,18 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  void _onControllerChanged() {
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    if (!_programmaticMove && ctrl.isCameraMoving && _selectedStampId != null) {
+      _clearHighlight();
+    }
+    _updateMarkerPositions();
+  }
+
   Future<void> _onMapCreated(MapLibreMapController controller) async {
     _controller = controller;
-    controller.addListener(() {
-      if (!_programmaticMove &&
-          controller.isCameraMoving &&
-          _selectedStampId != null) {
-        _clearHighlight();
-      }
-      _updateMarkerPositions();
-    });
+    controller.addListener(_onControllerChanged);
   }
 
   Future<void> _onStyleLoaded() async {
@@ -331,7 +333,7 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void dispose() {
     _autoCloseTimer?.cancel();
-    _controller?.removeListener(_updateMarkerPositions);
+    _controller?.removeListener(_onControllerChanged);
     super.dispose();
   }
 
@@ -589,7 +591,7 @@ class _MapScreenState extends State<MapScreen> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          for (final entry in [(0, 'Nearby'), (1, 'Me')])
+                          for (final entry in [(0, 'Nearby'), (1, 'Myself')])
                             GestureDetector(
                               onTap: () => _switchMapMode(entry.$1),
                               child: AnimatedContainer(
