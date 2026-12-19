@@ -3,6 +3,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../db/stamp_db.dart';
 import '../../models/stamp_post.dart';
+import '../../services/progression_service.dart';
+import '../../widget/progression_widgets/progression_widgets.dart';
 import '../../widget/stamp_grid/stamp_grid.dart';
 
 class CollectionDetailScreen extends StatefulWidget {
@@ -101,29 +103,146 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                     ),
                   ),
                   const SizedBox(width: 14),
-                  Text(
-                    widget.title,
-                    style: const TextStyle(
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: _inkColor,
+                        fontFamily: 'serif',
+                        fontStyle: FontStyle.italic,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => context.push('/stamp-cam'),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
                       color: _inkColor,
-                      fontFamily: 'serif',
-                      fontStyle: FontStyle.italic,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.add_a_photo_outlined,
+                            color: Colors.white,
+                            size: 14,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Capture',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
 
+            if (kCollectionCategories.contains(widget.filter))
+              ValueListenableBuilder<CollectorProgress>(
+                valueListenable: ProgressionService.instance.progress,
+                builder: (context, prog, _) {
+                  final mastery = prog.masteryFor(widget.filter);
+                  final accent = categoryMasteryColor(mastery.tier);
+                  return Container(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      border: Border(
+                        top: BorderSide(color: _borderColor),
+                        bottom: BorderSide(color: _borderColor),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '${mastery.tierLabel.toUpperCase()} MASTERY',
+                              style: TextStyle(
+                                fontSize: 10,
+                                letterSpacing: 1.2,
+                                fontWeight: FontWeight.w700,
+                                color: accent,
+                              ),
+                            ),
+                            Text(
+                              mastery.nextTierLabel != null
+                                  ? '${mastery.count}/${mastery.nextTarget} to ${mastery.nextTierLabel}'
+                                  : '${mastery.count} collected · Mastered',
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 11,
+                                color: _inkColor.withValues(alpha: 0.6),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(
+                          value: mastery.progressToNext,
+                          minHeight: 4,
+                          backgroundColor: _bgColor,
+                          color: accent,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+
             // Home-style 2-column hairline stamp grid
             Expanded(
               child: _loading
                   ? const Center(child: CircularProgressIndicator())
                   : _rows.isEmpty
-                      ? const Center(
-                          child: Text(
-                            'No matching stamps',
-                            style: TextStyle(color: _inkColor),
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text(
+                                  'No matching stamps yet',
+                                  style: TextStyle(
+                                    color: _inkColor,
+                                    fontFamily: 'serif',
+                                    fontStyle: FontStyle.italic,
+                                    fontSize: 18,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: _inkColor,
+                                    foregroundColor: Colors.white,
+                                    shape: const RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.zero,
+                                    ),
+                                  ),
+                                  onPressed: () => context.push('/stamp-cam'),
+                                  icon: const Icon(
+                                    Icons.add_a_photo_outlined,
+                                    size: 16,
+                                  ),
+                                  label: Text('Capture ${widget.title}'),
+                                ),
+                              ],
+                            ),
                           ),
                         )
                       : GridView.builder(

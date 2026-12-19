@@ -5,6 +5,8 @@ import 'package:hugeicons/hugeicons.dart';
 
 import '../../models/stamp_post.dart';
 import '../../services/cloud_stamp_service.dart';
+import '../../services/progression_service.dart';
+import '../../widget/progression_widgets/progression_widgets.dart';
 import '../../widget/stamp_grid/stamp_grid.dart';
 
 const _bgColor = Color(0xFFF7F6F2);
@@ -140,10 +142,27 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      body: Stack(
-        fit: StackFit.expand,
+      body: Column(
         children: [
-          ValueListenableBuilder<List<StampPost>>(
+          ValueListenableBuilder<CollectorProgress>(
+            valueListenable: ProgressionService.instance.progress,
+            builder: (context, prog, _) {
+              return ValueListenableBuilder<int?>(
+                valueListenable: CloudStampService.instance.myGlobalRank,
+                builder: (context, rank, _) => EditorialRankStrip(
+                  progress: prog,
+                  globalRank: rank,
+                  onTapRank: () => context.push('/rankings'),
+                  onTapQuest: () => context.push('/stamp-cam'),
+                ),
+              );
+            },
+          ),
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ValueListenableBuilder<List<StampPost>>(
             valueListenable: StampStore.posts,
             builder: (context, posts, _) {
               if (_mode == 1 && posts.isEmpty) {
@@ -236,7 +255,11 @@ class _HomeScreenState extends State<HomeScreen> {
                             setState(() => _meLimit = _mePageSize);
                           }
                           await StampStore.loadFromDb();
+                          await ProgressionService.instance.refresh();
                           await CloudStampService.instance.fetchExplore(
+                            forceRefresh: true,
+                          );
+                          await CloudStampService.instance.fetchLeaderboard(
                             forceRefresh: true,
                           );
                         },
@@ -284,6 +307,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 },
               );
             },
+          ),
+        ],
+      ),
           ),
         ],
       ),

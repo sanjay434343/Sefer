@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'config/supabase_config.dart';
 import 'models/stamp_post.dart';
 import 'db/stamp_db.dart';
 import 'services/cloud_stamp_service.dart';
+import 'services/progression_service.dart';
+import 'services/security_service.dart';
+import 'services/supabase_gateway.dart';
 import 'screens/all_set/all_set.dart';
 import 'screens/calendar/calendar.dart';
 import 'screens/collection/collection.dart';
@@ -17,6 +21,7 @@ import 'screens/permission/permission.dart';
 import 'screens/profile/ai_model_screen.dart';
 import 'screens/profile/profile.dart';
 import 'screens/profile_collections/profile_collections.dart';
+import 'screens/rankings/rankings.dart';
 import 'screens/review/review.dart';
 import 'screens/search/search.dart';
 import 'screens/splash/splash.dart';
@@ -26,26 +31,66 @@ import 'screens/stats/stats.dart';
 import 'screens/user_info/user_info.dart';
 import 'widget/main_layout/main_layout.dart';
 
+Future<void>? _syncInFlight;
+String? _lastAuthEventUid;
+
+Future<void> _coalescedBootstrap({
+  bool forceRefresh = false,
+  bool awaitNetwork = false,
+}) {
+  if (_syncInFlight != null) return _syncInFlight!;
+  _syncInFlight = () async {
+    try {
+      await StampStore.loadFromDb();
+      await ProgressionService.instance.refresh();
+      final networkTask = Future.wait([
+        CloudStampService.instance.fetchExplore(forceRefresh: forceRefresh),
+        CloudStampService.instance.fetchLeaderboard(forceRefresh: forceRefresh),
+        CloudStampService.instance.syncMyLikeCounts(forceRefresh: forceRefresh),
+      ]);
+      if (awaitNetwork) {
+        await networkTask;
+      } else {
+        networkTask.ignore();
+      }
+    } catch (_) {
+    } finally {
+      _syncInFlight = null;
+    }
+  }();
+  return _syncInFlight!;
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(
-    url: 'https://zfcywffisecdzzszjoxu.supabase.co',
-    anonKey: 'sb_publishable_KqzoLn9s3npzNai8oaJ99Q_lpwX3zda',
+    url: SupabaseConfig.url,
+    publishableKey: SupabaseConfig.publishableKey,
   );
+  SupabaseGateway.instance.registerEndpoints([
+    SupabaseConfig.cachedFeedUrl,
+    '${SupabaseConfig.url}/rest/v1',
+  ]);
+  SecurityService.instance.initialize().ignore();
+  _lastAuthEventUid = Supabase.instance.client.auth.currentUser?.id;
   Supabase.instance.client.auth.onAuthStateChange.listen((data) async {
     if (data.event == AuthChangeEvent.signedIn ||
-        data.event == AuthChangeEvent.signedOut ||
-        data.event == AuthChangeEvent.userUpdated) {
+        data.event == AuthChangeEvent.signedOut) {
+      final nextUid = data.session?.user.id;
+      if (data.event == AuthChangeEvent.signedIn && nextUid == _lastAuthEventUid) {
+        return; // avoid duplicate boot + auth listener read burst
+      }
+      _lastAuthEventUid = nextUid;
       try {
+        SecurityService.instance.clearRateLimits();
+        SupabaseGateway.instance.clearSessionState();
         await StampDb.instance.resetForUserSwitch();
-        await StampStore.loadFromDb();
         CloudStampService.instance.explorePosts.value = [];
-        await CloudStampService.instance.fetchExplore(forceRefresh: true);
+        await _coalescedBootstrap(forceRefresh: true);
       } catch (_) {}
     }
   });
-  await StampStore.loadFromDb();
-  CloudStampService.instance.syncMyLikeCounts();
+  await _coalescedBootstrap();
   runApp(const MyApp());
 }
 
@@ -187,6 +232,10 @@ final _router = GoRouter(
     GoRoute(
       path: '/stats',
       pageBuilder: (context, state) => _slidePage(const StatsScreen(), state),
+    ),
+    GoRoute(
+      path: '/rankings',
+      pageBuilder: (context, state) => _slidePage(const RankingsScreen(), state),
     ),
     GoRoute(
       path: '/ai-models',

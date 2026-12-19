@@ -10,9 +10,7 @@ import 'package:go_router/go_router.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:particle_image/particle_image.dart';
-import 'package:sefer/db/stamp_db.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-
+import 'package:sefer/services/cloud_stamp_service.dart';
 import '../../models/stamp_post.dart';
 import '../../widget/stamp_grid/stamp_grid.dart';
 import '../../widget/textured_stamp/textured_stamp.dart';
@@ -52,50 +50,13 @@ class _SearchScreenState extends State<SearchScreen> {
       _hasActiveQuery = clean.isNotEmpty;
     });
 
-    final merged = <Map<String, dynamic>>[];
+    List<Map<String, dynamic>> merged = const [];
     try {
-      var query = Supabase.instance.client
-          .from('stamps')
-          .select(
-            'id, user_id, subject, country, year, denomination, category, '
-            'colors, style_id, texture_id, raw_description, image_url, '
-            'likes_count, created_at',
-          )
-          .eq('is_public', true);
-
-      if (clean.isNotEmpty) {
-        final safe = clean.replaceAll(RegExp(r'[,()]'), ' ').trim();
-        if (safe.isNotEmpty) {
-          final pattern = '%$safe%';
-          query = query.or(
-            'subject.ilike.$pattern,country.ilike.$pattern,'
-            'category.ilike.$pattern,raw_description.ilike.$pattern',
-          );
-        }
-      }
-
-      final rows = await query
-          .order('created_at', ascending: false)
-          .limit(40);
-
-      for (final r in (rows as List)) {
-        merged.add({
-          'stamp_id': (r['id'] as num?)?.toInt() ?? 0,
-          'user_id': (r['user_id'] ?? '').toString(),
-          'image_path': (r['image_url'] ?? '').toString(),
-          'subject': (r['subject'] ?? '').toString(),
-          'country': (r['country'] ?? 'Unknown').toString(),
-          'year': (r['year'] ?? '').toString(),
-          'denomination': (r['denomination'] ?? '25').toString(),
-          'category': (r['category'] ?? '').toString(),
-          'colors': (r['colors'] ?? '').toString(),
-          'style_id': (r['style_id'] ?? 'cream_classic').toString(),
-          'texture_id': (r['texture_id'] ?? 'fine_grain').toString(),
-          'raw_description': (r['raw_description'] ?? '').toString(),
-          'likes_count': (r['likes_count'] as num?)?.toInt() ?? 0,
-          'is_explore': true,
-        });
-      }
+      merged = await CloudStampService.instance.searchPublicStamps(
+        query: clean,
+        category: _selectedCategory,
+        limit: 40,
+      );
     } catch (_) {}
 
     if (mounted) {
@@ -134,14 +95,7 @@ class _SearchScreenState extends State<SearchScreen> {
       });
       if (rawJson != null) {
         jsonDecode(rawJson);
-        var q = Supabase.instance.client
-            .from('stamps')
-            .select(
-              'id, user_id, subject, country, year, denomination, category, '
-              'colors, style_id, texture_id, raw_description, image_url, '
-              'likes_count, created_at',
-            )
-            .eq('is_public', true);
+        String queryText = '';
         try {
           final desc = await _channel.invokeMethod<String>('describeImage', {
             'path': file.path,
@@ -161,30 +115,15 @@ class _SearchScreenState extends State<SearchScreen> {
               .take(4)
               .toList();
           if (words.isNotEmpty) {
-            final orFilter = words
-                .map((w) => 'subject.ilike.%$w%,raw_description.ilike.%$w%')
-                .join(',');
-            q = q.or(orFilter);
+            queryText = words.join(' OR ');
           }
         } catch (_) {}
 
-        final rows = await q.order('created_at', ascending: false).limit(20);
-        matchedRows = (rows as List).map<Map<String, dynamic>>((r) => {
-          'stamp_id': (r['id'] as num?)?.toInt() ?? 0,
-          'user_id': (r['user_id'] ?? '').toString(),
-          'image_path': (r['image_url'] ?? '').toString(),
-          'subject': (r['subject'] ?? '').toString(),
-          'country': (r['country'] ?? 'Unknown').toString(),
-          'year': (r['year'] ?? '').toString(),
-          'denomination': (r['denomination'] ?? '25').toString(),
-          'category': (r['category'] ?? '').toString(),
-          'colors': (r['colors'] ?? '').toString(),
-          'style_id': (r['style_id'] ?? 'cream_classic').toString(),
-          'texture_id': (r['texture_id'] ?? 'fine_grain').toString(),
-          'raw_description': (r['raw_description'] ?? '').toString(),
-          'likes_count': (r['likes_count'] as num?)?.toInt() ?? 0,
-          'is_explore': true,
-        }).toList();
+        matchedRows = await CloudStampService.instance.searchPublicStamps(
+          query: queryText,
+          category: _selectedCategory,
+          limit: 20,
+        );
       }
     } catch (_) {}
 
@@ -224,6 +163,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _ctrl.dispose();
     super.dispose();
   }

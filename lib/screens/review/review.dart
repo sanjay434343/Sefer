@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -7,7 +8,9 @@ import 'package:go_router/go_router.dart';
 import '../../db/stamp_db.dart';
 import '../../models/stamp_post.dart';
 import '../../services/cloud_stamp_service.dart';
+import '../../services/progression_service.dart';
 import '../../services/rarity_service.dart';
+import '../../widget/progression_widgets/progression_widgets.dart';
 import '../../widget/textured_stamp/textured_stamp.dart';
 
 class ReviewArgs {
@@ -197,8 +200,27 @@ class _ReviewScreenState extends State<ReviewScreen>
     }
   }
 
+  bool get _hasMeMatch =>
+      widget.args.duplicateStampId != null ||
+      _allMatches.any((m) => m.source == 'Me');
+
+  int get _liveScorePreview {
+    final prog = ProgressionService.instance.progress.value;
+    return ProgressionService.instance.previewCapturePoints(
+      current: prog,
+      existingPosts: StampStore.posts.value,
+      subject: _capitalizeFirst(_subjectCtrl.text),
+      category: _category,
+      condition: _condition,
+      rarityScore: _liveRarity.score,
+      isPublic: _isPublic,
+      isMergeDuplicate: _hasMeMatch,
+    );
+  }
+
   Future<void> _saveAsNew() async {
     setState(() => _saving = true);
+    final before = ProgressionService.instance.progress.value;
     final meMatch = _allMatches.where((m) => m.source == 'Me').firstOrNull;
     final mergeId = widget.args.duplicateStampId ?? meMatch?.post.id;
     if (mergeId != null) {
@@ -209,29 +231,20 @@ class _ReviewScreenState extends State<ReviewScreen>
         condition: _condition,
       );
       await StampStore.loadFromDb();
-      try {
-        final updated = StampStore.posts.value
-            .where((p) => p.id == mergeId)
-            .firstOrNull;
-        if (updated != null && updated.imagePath != null) {
-          await CloudStampService.instance.uploadStamp(
-            localImagePath: updated.imagePath!,
-            metadata: {
-              'country': updated.country,
-              'year': updated.year,
-              'denomination': '${updated.val}',
-              'colors': updated.colors,
-              'subject': updated.subject,
-              'style_id': updated.styleId,
-              'texture_id': updated.textureId,
-            },
-            rawDescription: updated.rawDescription ?? '',
-            phash: widget.args.phash,
-            isPublic: _isPublic,
-          );
+      final reward = await ProgressionService.instance.evaluateAfterSave(before);
+      // Do NOT re-upload the original image/row on local duplicate merge.
+      if (!mounted) return;
+      final choice = await showCaptureRewardSheet(context, reward);
+      if (!mounted) return;
+      if (choice == 'capture') {
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.push('/stamp-cam');
         }
-      } catch (_) {}
-      if (mounted) context.go('/home');
+      } else {
+        context.go('/home');
+      }
       return;
     }
 
@@ -239,7 +252,7 @@ class _ReviewScreenState extends State<ReviewScreen>
     final effectiveVariant =
         cloudCount > 0 ? _ordinalDuplicate(cloudCount + 1) : _variant;
 
-    await StampDb.instance.saveNewStamp(
+    final localStampId = await StampDb.instance.saveNewStamp(
       metadata: {
         'country': _countryCtrl.text.trim(),
         'year': _yearCtrl.text.trim(),
@@ -261,10 +274,12 @@ class _ReviewScreenState extends State<ReviewScreen>
       inkColor: widget.args.inkColor,
       postageVal: widget.args.postageVal,
       phash: widget.args.phash,
+      isPublic: _isPublic,
     );
     await StampStore.loadFromDb();
+    final reward = await ProgressionService.instance.evaluateAfterSave(before);
     try {
-      await CloudStampService.instance.uploadStamp(
+      final uploaded = await CloudStampService.instance.uploadStamp(
         localImagePath: widget.args.imagePath,
         metadata: {
           'country': _countryCtrl.text.trim(),
@@ -279,36 +294,41 @@ class _ReviewScreenState extends State<ReviewScreen>
         },
         rawDescription: _capitalizeFirst(widget.args.rawDescription),
         phash: widget.args.phash,
+        rarityScore: _liveRarity.score,
         isPublic: _isPublic,
       );
+      if (uploaded.cloudId != null) {
+        await StampDb.instance.markStampSynced(
+          localStampId: localStampId,
+          cloudId: uploaded.cloudId!,
+          clientKey: uploaded.clientKey,
+        );
+        await StampStore.loadFromDb();
+      }
     } catch (_) {}
-    if (mounted) context.go('/home');
-  }
-
-  Future<void> _linkAsDuplicate() async {
-    final dupId =
-        widget.args.duplicateStampId ??
-        (widget.args.topMatches.isNotEmpty
-            ? widget.args.topMatches.first.stampId
-            : null);
-    if (dupId == null) return;
-    setState(() => _saving = true);
-    await StampDb.instance.markDuplicate(
-      existingStampId: dupId,
-      inkColor: widget.args.inkColor,
-      postageVal: widget.args.postageVal,
-      condition: _condition,
-    );
-    await StampStore.loadFromDb();
-    if (mounted) context.go('/duplicates');
+    unawaited(CloudStampService.instance.syncMyProgression(reward.after));
+    if (_isPublic) {
+      unawaited(
+        CloudStampService.instance.fetchLeaderboard(forceRefresh: true),
+      );
+    }
+    if (!mounted) return;
+    final choice = await showCaptureRewardSheet(context, reward);
+    if (!mounted) return;
+    if (choice == 'capture') {
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.push('/stamp-cam');
+      }
+    } else {
+      context.go('/home');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final band = widget.args.similarityBand;
-    final topHit = widget.args.topMatches.isNotEmpty
-        ? widget.args.topMatches.first
-        : null;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F6F2),
@@ -674,6 +694,60 @@ class _ReviewScreenState extends State<ReviewScreen>
                     ),
                   ),
                   const Divider(height: 1, color: Color(0xFFE0DDD5)),
+                  // Live Collector Score Preview Bar
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    color: const Color(0xFFFFB347).withValues(alpha: 0.12),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.military_tech_outlined,
+                          size: 18,
+                          color: Color(0xFF8C5300),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _hasMeMatch
+                                ? (_isPublic
+                                      ? 'Duplicate copy + Public share'
+                                      : 'Duplicate copy (private)')
+                                : (_isPublic
+                                      ? 'Includes +10 Public Share bonus · ${_liveRarity.tier}'
+                                      : 'Private archive · toggle Public for +10'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF5A3700),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          color: const Color(0xFF1A1A1A),
+                          child: Text(
+                            'Est. +$_liveScorePreview pts',
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFFFB347),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1, color: Color(0xFFE0DDD5)),
                   if (_allMatches.isNotEmpty) ...[
                     Padding(
                       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -808,38 +882,6 @@ class _ReviewScreenState extends State<ReviewScreen>
     );
   }
 
-  Widget _compactBandBanner({
-    required Color color,
-    required String text,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(50),
-        border: Border.all(color: color.withValues(alpha: 0.6)),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.info_outline_rounded, size: 15, color: color),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: color,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _showOtherInfoDialog(BuildContext context) {
     final description = _capitalizeFirst(widget.args.rawDescription);
 
@@ -902,60 +944,6 @@ class _ReviewScreenState extends State<ReviewScreen>
     );
   }
 
-  Widget _bandBanner({
-    required Color color,
-    required String title,
-    required String body,
-    required String actionLabel,
-    required VoidCallback onAction,
-  }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: TextStyle(color: color, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 4),
-          Text(body, style: const TextStyle(color: Color(0xFF1A1A1A))),
-          const SizedBox(height: 10),
-          FilledButton(
-            onPressed: _saving ? null : onAction,
-            child: Text(actionLabel),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _field(
-    String label,
-    TextEditingController ctrl, {
-    TextInputType? keyboardType,
-    ValueChanged<String>? onChanged,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: TextField(
-        controller: ctrl,
-        keyboardType: keyboardType,
-        onChanged: onChanged,
-        style: const TextStyle(color: Color(0xFF1A1A1A)),
-        decoration: InputDecoration(
-          labelText: label,
-          border: const OutlineInputBorder(),
-        ),
-      ),
-    );
-  }
 }
 
 class _TextureFilmstrip extends StatefulWidget {

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "make-the-film": {
+      "source": "jamesdimachkie/make-the-film",
+      "sourceType": "github",
+      "skillPath": "skills/make-the-film/SKILL.md",
+      "computedHash": "077e5b4e26ea60c6b3b5cc495229d315d97f7b1e8bc2c9b62a8ad9568542516f"
+    }
+  }
+}

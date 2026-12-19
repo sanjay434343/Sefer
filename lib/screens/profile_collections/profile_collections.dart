@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../db/stamp_db.dart';
 import '../../models/stamp_post.dart';
 import '../../services/cloud_stamp_service.dart';
+import '../../services/progression_service.dart';
+import '../../widget/progression_widgets/progression_widgets.dart';
 import '../../widget/sefer_ui/sefer_ui.dart';
 import '../../widget/stamp_grid/stamp_grid.dart';
 
@@ -38,6 +40,26 @@ class ProfileCollectionsScreen extends StatefulWidget {
 
 class _ProfileCollectionsScreenState extends State<ProfileCollectionsScreen> {
   late final Future<Map<String, String>?> _profileFuture = _loadProfile();
+  List<StampPost>? _fetchedPublicPosts;
+  int _tab = 0; // 0 = Stamps, 1 = Passport
+
+  @override
+  void initState() {
+    super.initState();
+    CloudStampService.instance.fetchLeaderboard();
+    final isSelf = widget.args?.isSelf ?? true;
+    final uid = (widget.args?.userId ?? '').trim();
+    if (!isSelf && uid.isNotEmpty) {
+      _loadPublicPosts(uid);
+    }
+  }
+
+  Future<void> _loadPublicPosts(String uid) async {
+    final rows = await CloudStampService.instance.fetchCollectorPosts(uid);
+    if (mounted && rows.isNotEmpty) {
+      setState(() => _fetchedPublicPosts = rows);
+    }
+  }
 
   Future<Map<String, String>?> _loadProfile() async {
     final isSelf = widget.args?.isSelf ?? true;
@@ -166,19 +188,26 @@ class _ProfileCollectionsScreenState extends State<ProfileCollectionsScreen> {
                 ),
               ),
 
-              // Stamps grid (self or filtered public collector)
+              // Stamps & Passport tabs (self or filtered public collector)
               Expanded(
                 child: ValueListenableBuilder<List<StampPost>>(
                   valueListenable: isSelf
                       ? StampStore.posts
                       : CloudStampService.instance.explorePosts,
                   builder: (context, allPosts, _) {
-                    final posts = ((!isSelf && targetUid.isNotEmpty)
-                            ? allPosts
-                                .where((p) =>
-                                    (p.userId ?? '').trim() == targetUid)
-                                .toList()
-                            : List<StampPost>.from(allPosts))
+                    final List<StampPost> basePosts;
+                    if (isSelf) {
+                      basePosts = List<StampPost>.from(allPosts);
+                    } else if (_fetchedPublicPosts != null) {
+                      basePosts = List<StampPost>.from(_fetchedPublicPosts!);
+                    } else if (targetUid.isNotEmpty) {
+                      basePosts = allPosts
+                          .where((p) => (p.userId ?? '').trim() == targetUid)
+                          .toList();
+                    } else {
+                      basePosts = List<StampPost>.from(allPosts);
+                    }
+                    final posts = basePosts
                       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
                     final uniqueKeys = posts
@@ -195,66 +224,156 @@ class _ProfileCollectionsScreenState extends State<ProfileCollectionsScreen> {
                       (sum, p) => sum + p.likeCount,
                     );
 
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // 4-column stats bar
-                        StampStatsBar(
-                          total: total,
-                          uniqueCount: uniqueCount,
-                          duplicates: dupCount,
-                          likes: totalLikes,
-                        ),
-                        Expanded(
-                          child: posts.isEmpty
-                              ? Center(
-                                  child: Text(
-                                    'No stamps yet',
-                                    style: TextStyle(
-                                      color: _ink.withValues(alpha: 0.5),
-                                      fontSize: 13.5,
-                                    ),
-                                  ),
-                                )
-                              : GridView.builder(
-                                  padding: EdgeInsets.zero,
-                                  gridDelegate: kStampGridDelegate,
-                                  itemCount: posts.length,
-                                  itemBuilder: (context, i) {
-                                    final post = posts[i];
-                                    final year = post.year.isNotEmpty
-                                        ? post.year
-                                        : '${post.createdAt.year}';
-                                    final title = post.subject.isNotEmpty
-                                        ? '${post.subject} ($year)'
-                                        : 'Stamp #${post.id} ($year)';
-                                    return StampGridCard(
-                                      index: i,
-                                      title: title,
-                                      imagePath: post.imagePath,
-                                      stampTitle: post.subject.isNotEmpty
-                                          ? post.subject
-                                          : 'STAMP #${post.id}',
-                                      country: post.country,
-                                      year: year,
-                                      secondary: '${post.val}',
-                                      styleId: post.styleId,
-                                      textureId: post.textureId,
-                                      liked: post.liked,
-                                      likeCount: post.likeCount,
-                                      onTap: () => context.push(
-                                        '/stamp/${post.id}',
-                                        extra: post.toDetailExtra(
-                                          isExplore: !isSelf,
+                    return ValueListenableBuilder<List<LeaderboardEntry>>(
+                      valueListenable: CloudStampService.instance.leaderboard,
+                      builder: (context, board, _) {
+                        final prog = isSelf
+                            ? ProgressionService.instance.progress.value
+                            : ProgressionService.instance.computeFromPosts(
+                                posts,
+                                publicOnly: true,
+                              );
+                        final rank = isSelf
+                            ? CloudStampService.instance.myGlobalRank.value
+                            : board
+                                  .where(
+                                    (e) =>
+                                        targetUid.isNotEmpty &&
+                                        e.userId == targetUid,
+                                  )
+                                  .firstOrNull
+                                  ?.rank;
+
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            PassportRankBanner(
+                              progress: prog,
+                              globalRank: rank,
+                              isSelf: isSelf,
+                              onTapRank: () => context.push('/rankings'),
+                              onTapCapture: isSelf
+                                  ? () => context.push('/stamp-cam')
+                                  : null,
+                            ),
+                            StampStatsBar(
+                              total: total,
+                              uniqueCount: uniqueCount,
+                              duplicates: dupCount,
+                              likes: totalLikes,
+                            ),
+                            Row(
+                              children: [
+                                for (final t in [(0, 'Stamps'), (1, 'Passport')])
+                                  Expanded(
+                                    child: InkWell(
+                                      onTap: () {
+                                        HapticFeedback.selectionClick();
+                                        setState(() => _tab = t.$1);
+                                      },
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: _tab == t.$1
+                                              ? _ink
+                                              : Colors.white,
+                                          border: Border(
+                                            left: t.$1 == 1
+                                                ? const BorderSide(color: _line)
+                                                : BorderSide.none,
+                                            bottom: const BorderSide(
+                                              color: _line,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          t.$2,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: _tab == t.$1
+                                                ? Colors.white
+                                                : _ink.withValues(alpha: 0.65),
+                                          ),
                                         ),
                                       ),
-                                      onDoubleTap: () => _toggleLike(post),
-                                      onLikeTap: () => _toggleLike(post),
-                                    );
-                                  },
-                                ),
-                        ),
-                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            Expanded(
+                              child: _tab == 1
+                                  ? PassportDetailView(
+                                      progress: prog,
+                                      globalRank: rank,
+                                      isSelf: isSelf,
+                                      shrinkWrap: false,
+                                      onOpenRankings: () =>
+                                          context.push('/rankings'),
+                                      onCapturePressed: isSelf
+                                          ? () => context.push('/stamp-cam')
+                                          : null,
+                                    )
+                                  : (posts.isEmpty
+                                        ? Center(
+                                            child: Text(
+                                              'No stamps yet',
+                                              style: TextStyle(
+                                                color: _ink.withValues(
+                                                  alpha: 0.5,
+                                                ),
+                                                fontSize: 13.5,
+                                              ),
+                                            ),
+                                          )
+                                        : GridView.builder(
+                                            padding: EdgeInsets.zero,
+                                            gridDelegate: kStampGridDelegate,
+                                            itemCount: posts.length,
+                                            itemBuilder: (context, i) {
+                                              final post = posts[i];
+                                              final year = post.year.isNotEmpty
+                                                  ? post.year
+                                                  : '${post.createdAt.year}';
+                                              final title =
+                                                  post.subject.isNotEmpty
+                                                  ? '${post.subject} ($year)'
+                                                  : 'Stamp #${post.id} ($year)';
+                                              return StampGridCard(
+                                                index: i,
+                                                title: title,
+                                                imagePath: post.imagePath,
+                                                stampTitle:
+                                                    post.subject.isNotEmpty
+                                                    ? post.subject
+                                                    : 'STAMP #${post.id}',
+                                                country: post.country,
+                                                year: year,
+                                                secondary: '${post.val}',
+                                                styleId: post.styleId,
+                                                textureId: post.textureId,
+                                                liked: post.liked,
+                                                likeCount: post.likeCount,
+                                                onTap: () => context.push(
+                                                  '/stamp/${post.id}',
+                                                  extra: post.toDetailExtra(
+                                                    isExplore: !isSelf,
+                                                  ),
+                                                ),
+                                                onDoubleTap: () =>
+                                                    _toggleLike(post),
+                                                onLikeTap: () =>
+                                                    _toggleLike(post),
+                                              );
+                                            },
+                                          )),
+                            ),
+                          ],
+                        );
+                      },
                     );
                   },
                 ),

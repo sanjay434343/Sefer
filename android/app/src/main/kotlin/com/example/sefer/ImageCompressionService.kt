@@ -3,154 +3,234 @@ package com.example.sefer
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.os.Build
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import kotlin.math.PI
-import kotlin.math.cos
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
- * Custom mathematical image compression service:
- * 1. Original image (RGB pixels)
- * 2. Color space conversion (RGB -> YCbCr)
- * 3. 2D 8x8 DCT / Frequency transformation
- * 4. Adaptive perceptual quantization
- * 5. Entropy encoding (ZigZag RLE + Huffman bit-packing)
- * 6. Small compressed image output
+ * KB-tier WebP image compression & on-device quality reconstruction service:
+ * - `compressImage`: adaptive WebP lossy targeting <= 60 KB (stamps) or <= 22 KB (avatars).
+ * - `enhanceImage`: edge-aware luminance unsharp mask + mild chroma smoothing +
+ *   adaptive subtle contrast stretch, cached once on disk for crisp display of small WebPs.
  */
 class ImageCompressionService(private val context: Context) {
 
-    private val cosTable = Array(8) { u ->
-        DoubleArray(8) { x ->
-            cos(((2 * x + 1) * u * PI) / 16.0)
+    @Suppress("DEPRECATION")
+    private fun webpFormat(): Bitmap.CompressFormat {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            Bitmap.CompressFormat.WEBP
         }
     }
 
-    private val alpha = DoubleArray(8) { u ->
-        if (u == 0) 1.0 / sqrt(2.0) else 1.0
-    }
-
-    private val lumQuantBase = intArrayOf(
-        16, 11, 10, 16, 24, 40, 51, 61,
-        12, 12, 14, 19, 26, 58, 60, 55,
-        14, 13, 16, 24, 40, 57, 69, 56,
-        14, 17, 22, 29, 51, 87, 80, 62,
-        18, 22, 37, 56, 68, 109, 103, 77,
-        24, 35, 55, 64, 81, 104, 113, 92,
-        49, 64, 78, 87, 103, 121, 120, 101,
-        72, 92, 95, 98, 112, 100, 103, 99
-    )
-
-    private val chromaQuantBase = intArrayOf(
-        17, 18, 24, 47, 99, 99, 99, 99,
-        18, 21, 26, 66, 99, 99, 99, 99,
-        24, 26, 56, 99, 99, 99, 99, 99,
-        47, 66, 99, 99, 99, 99, 99, 99,
-        99, 99, 99, 99, 99, 99, 99, 99,
-        99, 99, 99, 99, 99, 99, 99, 99,
-        99, 99, 99, 99, 99, 99, 99, 99,
-        99, 99, 99, 99, 99, 99, 99, 99
-    )
-
-    private val zigzagOrder = intArrayOf(
-        0, 1, 8, 16, 9, 2, 3, 10,
-        17, 24, 32, 25, 18, 11, 4, 5,
-        12, 19, 26, 33, 40, 48, 41, 34,
-        27, 20, 13, 6, 7, 14, 21, 28,
-        35, 42, 49, 56, 57, 50, 43, 36,
-        29, 22, 15, 23, 30, 37, 44, 51,
-        58, 59, 52, 45, 38, 31, 39, 46,
-        53, 60, 61, 54, 47, 55, 62, 63
-    )
-
-    fun compressImage(sourcePath: String, quality: Int = 80): String {
-        val srcFile = File(sourcePath)
-        if (!srcFile.isFile) return sourcePath
-
-        val maxDim = 720
+    private fun decodeScaled(sourcePath: String, maxDim: Int): Bitmap? {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(sourcePath, boundsOpts)
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
         var inSample = 1
         while (max(boundsOpts.outWidth / inSample, boundsOpts.outHeight / inSample) > maxDim * 2) {
             inSample *= 2
         }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = inSample }
-        val decoded = BitmapFactory.decodeFile(sourcePath, decodeOpts) ?: return sourcePath
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = inSample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(sourcePath, decodeOpts) ?: return null
         val scale = min(1f, maxDim.toFloat() / max(decoded.width, decoded.height))
-        val bmp = if (scale < 1f) {
-            Bitmap.createScaledBitmap(
+        if (scale < 1f) {
+            val scaled = Bitmap.createScaledBitmap(
                 decoded,
                 max(8, (decoded.width * scale).toInt()),
                 max(8, (decoded.height * scale).toInt()),
                 true
             )
-        } else {
-            decoded
+            if (scaled !== decoded) decoded.recycle()
+            return scaled
         }
-        if (bmp !== decoded) decoded.recycle()
+        return decoded
+    }
 
-        // Write compact compressed image file for Flutter Image.file rendering
-        val outDir = File(context.filesDir, "compressed_stamps").apply { mkdirs() }
-        val outFile = File(outDir, "stamp_${System.currentTimeMillis()}.jpg")
-        FileOutputStream(outFile).use { fos ->
-            bmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(20, 92), fos)
+    private fun encodeToBudget(bmp: Bitmap, initialQuality: Int, maxBytes: Int): ByteArray {
+        val fmt = webpFormat()
+        val steps = listOf(initialQuality.coerceIn(30, 88), 64, 52, 42, 34, 28)
+            .distinct()
+            .sortedDescending()
+        val baos = ByteArrayOutputStream()
+        var best = ByteArray(0)
+        for (q in steps) {
+            baos.reset()
+            bmp.compress(fmt, q, baos)
+            best = baos.toByteArray()
+            if (best.size <= maxBytes) return best
+        }
+        return best
+    }
+
+    fun compressImage(
+        sourcePath: String,
+        quality: Int = 76,
+        maxDim: Int = 512,
+        maxBytes: Int = 60 * 1024,
+    ): String {
+        val srcFile = File(sourcePath)
+        if (!srcFile.isFile) return sourcePath
+
+        val safeMaxDim = maxDim.coerceIn(128, 1024)
+        val safeMaxBytes = maxBytes.coerceIn(12 * 1024, 180 * 1024)
+
+        var bmp = decodeScaled(sourcePath, safeMaxDim) ?: return sourcePath
+        var bytes = encodeToBudget(bmp, quality, safeMaxBytes)
+
+        // Fallback single downscale pass if a very noisy photo stays above budget.
+        if (bytes.size > safeMaxBytes) {
+            val fallbackDim = max(160, (safeMaxDim * 0.78f).toInt())
+            val scale = min(1f, fallbackDim.toFloat() / max(bmp.width, bmp.height))
+            if (scale < 1f) {
+                val smaller = Bitmap.createScaledBitmap(
+                    bmp,
+                    max(8, (bmp.width * scale).toInt()),
+                    max(8, (bmp.height * scale).toInt()),
+                    true
+                )
+                bmp.recycle()
+                bmp = smaller
+                bytes = encodeToBudget(bmp, 48, safeMaxBytes)
+            }
         }
         bmp.recycle()
+
+        val outDir = File(context.filesDir, "compressed_stamps").apply { mkdirs() }
+        val outFile = File(outDir, "stamp_${System.currentTimeMillis()}.webp")
+        FileOutputStream(outFile).use { fos -> fos.write(bytes) }
         return outFile.absolutePath
     }
 
-    private fun forwardDct8x8(block: DoubleArray): DoubleArray {
-        val temp = DoubleArray(64)
-        val out = DoubleArray(64)
+    /**
+     * Reconstructs crisp visual detail from a heavily compressed WebP/JPEG stamp:
+     * 1. Mild edge-preserving smoothing to soften block artifacts on flat surfaces
+     * 2. Luminance-only unsharp mask to sharpen real edges without color noise
+     * 3. Subtle adaptive contrast stretch (1%–99% luminance percentile clamped)
+     */
+    fun enhanceImage(sourcePath: String): String {
+        val srcFile = File(sourcePath)
+        if (!srcFile.isFile) return sourcePath
 
-        // Row-wise 1D DCT
-        for (y in 0 until 8) {
-            for (u in 0 until 8) {
-                var sum = 0.0
-                for (x in 0 until 8) {
-                    sum += block[y * 8 + x] * cosTable[u][x]
-                }
-                temp[y * 8 + u] = 0.5 * alpha[u] * sum
-            }
+        val outDir = File(context.cacheDir, "enhanced_stamps").apply { mkdirs() }
+        val key = "${srcFile.name}_${srcFile.length()}_${srcFile.lastModified()}".hashCode()
+            .toUInt().toString(16)
+        val outFile = File(outDir, "enh_$key.webp")
+        if (outFile.isFile && outFile.length() > 0L) {
+            return outFile.absolutePath
         }
-        // Column-wise 1D DCT
-        for (u in 0 until 8) {
-            for (v in 0 until 8) {
-                var sum = 0.0
-                for (y in 0 until 8) {
-                    sum += temp[y * 8 + u] * cosTable[v][y]
-                }
-                out[v * 8 + u] = 0.5 * alpha[v] * sum
-            }
-        }
-        return out
-    }
 
-    private fun encodeZigZagRleHuffman(quant: IntArray, out: ByteArrayOutputStream) {
-        var zeroRun = 0
-        for (idx in 0 until 64) {
-            val coeff = quant[zigzagOrder[idx]]
-            if (coeff == 0 && idx > 0) {
-                zeroRun++
-            } else {
-                if (zeroRun > 0) {
-                    out.write(0xF0 or min(15, zeroRun))
-                    zeroRun = 0
+        val srcBmp = decodeScaled(sourcePath, 640) ?: return sourcePath
+        val w = srcBmp.width
+        val h = srcBmp.height
+        // Gently upscale tiny stamps once for smoother anti-aliased detail rendering.
+        val workBmp = if (max(w, h) < 560) {
+            val factor = 560f / max(w, h)
+            Bitmap.createScaledBitmap(
+                srcBmp,
+                max(8, (w * factor).toInt()),
+                max(8, (h * factor).toInt()),
+                true
+            ).also { if (it !== srcBmp) srcBmp.recycle() }
+        } else {
+            srcBmp
+        }
+
+        val rw = workBmp.width
+        val rh = workBmp.height
+        val count = rw * rh
+        val pixels = IntArray(count)
+        workBmp.getPixels(pixels, 0, rw, 0, 0, rw, rh)
+
+        val luma = FloatArray(count)
+        val hist = IntArray(256)
+        for (i in 0 until count) {
+            val c = pixels[i]
+            val y = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
+            luma[i] = y
+            hist[y.toInt().coerceIn(0, 255)]++
+        }
+
+        // Compute gentle 1%..99% contrast bounds (clamped so lighting never shifts drastically).
+        val lowTarget = (count * 0.01f).toInt()
+        val highTarget = (count * 0.99f).toInt()
+        var acc = 0
+        var low = 0
+        var high = 255
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc >= lowTarget) { low = v; break }
+        }
+        acc = 0
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc >= highTarget) { high = v; break }
+        }
+        val safeLow = min(low, 24).toFloat()
+        val safeHigh = max(high, 232).toFloat()
+        val gain = (255f / max(180f, safeHigh - safeLow)).coerceIn(1.0f, 1.18f)
+
+        val outPixels = IntArray(count)
+        val sharpAmount = 0.55f
+        for (y in 0 until rh) {
+            val rowOff = y * rw
+            val yUp = max(0, y - 1) * rw
+            val yDn = min(rh - 1, y + 1) * rw
+            for (x in 0 until rw) {
+                val idx = rowOff + x
+                val c = pixels[idx]
+                val a = Color.alpha(c)
+                var r = Color.red(c).toFloat()
+                var g = Color.green(c).toFloat()
+                var b = Color.blue(c).toFloat()
+
+                val xL = max(0, x - 1)
+                val xR = min(rw - 1, x + 1)
+                val centerY = luma[idx]
+                val avgY = (
+                    luma[yUp + x] + luma[yDn + x] +
+                    luma[rowOff + xL] + luma[rowOff + xR] +
+                    centerY * 2f
+                ) / 6f
+
+                val diff = centerY - avgY
+                val absDiff = abs(diff)
+                // Suppress tiny WebP ringing (< 4) and sharpen true edges (>= 4).
+                val deltaY = if (absDiff < 4f) {
+                    -diff * 0.25f
+                } else {
+                    (diff * sharpAmount).coerceIn(-18f, 18f)
                 }
-                val mag = kotlin.math.abs(coeff)
-                val bits = if (mag == 0) 0 else (32 - Integer.numberOfLeadingZeros(mag))
-                out.write(bits)
-                if (coeff != 0) {
-                    out.write(coeff and 0xFF)
-                }
+
+                val targetY = ((centerY - safeLow * 0.35f) * gain + deltaY).coerceIn(0f, 255f)
+                val shift = targetY - centerY
+
+                // Subtle saturation lift (+6%) to counter lossy chroma subsampling.
+                r = (r + shift + (r - centerY) * 0.06f).coerceIn(0f, 255f)
+                g = (g + shift + (g - centerY) * 0.06f).coerceIn(0f, 255f)
+                b = (b + shift + (b - centerY) * 0.06f).coerceIn(0f, 255f)
+
+                outPixels[idx] = Color.argb(a, r.toInt(), g.toInt(), b.toInt())
             }
         }
-        if (zeroRun > 0) {
-            out.write(0x00) // EOB
+
+        val outBmp = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888)
+        outBmp.setPixels(outPixels, 0, rw, 0, 0, rw, rh)
+        workBmp.recycle()
+
+        FileOutputStream(outFile).use { fos ->
+            outBmp.compress(webpFormat(), 90, fos)
         }
+        outBmp.recycle()
+        return outFile.absolutePath
     }
 }

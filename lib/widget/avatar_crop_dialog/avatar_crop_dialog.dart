@@ -26,31 +26,20 @@ Future<String?> pickCropAndCompressAvatar(BuildContext context) async {
   if (croppedPngPath == null) return null;
 
   String finalPath = croppedPngPath;
-  final tempFilesToClean = <String>[];
-  for (final q in const [40, 22]) {
-    try {
-      final compressed = await _channel.invokeMethod<String>('compressImage', {
-        'path': croppedPngPath,
-        'quality': q,
-      });
-      if (compressed != null && compressed.isNotEmpty) {
-        if (finalPath != croppedPngPath && finalPath != compressed) {
-          tempFilesToClean.add(finalPath);
-        }
-        finalPath = compressed;
-        final size = await File(finalPath).length();
-        if (size <= 22 * 1024) break;
-      }
-    } catch (_) {
-      break;
+  try {
+    final compressed = await _channel.invokeMethod<String>('compressImage', {
+      'path': croppedPngPath,
+      'quality': 72,
+      'maxDim': 256,
+      'maxBytes': 22 * 1024,
+    });
+    if (compressed != null && compressed.isNotEmpty) {
+      finalPath = compressed;
     }
-  }
+  } catch (_) {}
   if (finalPath != croppedPngPath) {
-    tempFilesToClean.add(croppedPngPath);
-  }
-  for (final p in tempFilesToClean) {
     try {
-      await File(p).delete();
+      await File(croppedPngPath).delete();
     } catch (_) {}
   }
   return finalPath;

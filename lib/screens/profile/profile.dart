@@ -11,7 +11,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../db/stamp_db.dart';
 import '../../models/stamp_post.dart';
 import '../../services/cloud_stamp_service.dart';
+import '../../services/progression_service.dart';
 import '../../widget/avatar_crop_dialog/avatar_crop_dialog.dart';
+import '../../widget/progression_widgets/progression_widgets.dart';
 import '../../widget/sefer_ui/sefer_ui.dart';
 import '../../widget/stamp_grid/stamp_grid.dart';
 
@@ -26,7 +28,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   static const _channel = MethodChannel('com.example.sefer/embedding');
   bool _soundOn = true;
   bool _hapticOn = true;
-  int _tab = 0; // 0 = Posts, 1 = Settings
+  int _tab = 0; // 0 = Posts, 1 = Passport, 2 = Settings
   String _status = '';
 
   @override
@@ -53,7 +55,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       outPath = await _channel.invokeMethod<String>('compressImage', {
         'path': file.path,
-        'quality': 80,
+        'quality': 76,
+        'maxDim': 512,
+        'maxBytes': 60 * 1024,
       });
     } catch (_) {}
     if (outPath == null || outPath.isEmpty || !mounted) return;
@@ -82,14 +86,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     for (final r in rows) {
       final id = r['id'] as int;
       final path = r['image_path'] as String;
-      if (path.contains('compressed_stamps')) continue;
       final f = File(path);
       if (!f.existsSync()) continue;
       final before = await f.length();
+      if (path.endsWith('.webp') && before <= 60 * 1024) continue;
       try {
         final outPath = await _channel.invokeMethod<String>('compressImage', {
           'path': path,
-          'quality': 80,
+          'quality': 76,
+          'maxDim': 512,
+          'maxBytes': 60 * 1024,
         });
         if (outPath != null && outPath.isNotEmpty) {
           final after = await File(outPath).length();
@@ -116,16 +122,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
       setState(() => _status = 'Please sign in first to sync to Supabase.');
       return;
     }
-    setState(() => _status = 'Syncing stamps to Supabase...');
-    final rows = await StampDb.instance.getCollectionPage(
-      filter: 'All',
-      limit: 1000,
-    );
+    setState(() => _status = 'Checking unsynced stamps...');
+    final rows = await StampDb.instance.getUnsyncedStamps(limit: 200);
+    if (rows.isEmpty) {
+      if (mounted) {
+        setState(() => _status = 'All stamps are already synced (0 duplicates).');
+      }
+      return;
+    }
     int synced = 0;
     for (final r in rows) {
+      final localId = r['stamp_id'] as int;
       final path = (r['image_path'] ?? '').toString();
       try {
-        await CloudStampService.instance.uploadStamp(
+        final res = await CloudStampService.instance.uploadStamp(
           localImagePath: path,
           metadata: {
             'country': (r['country'] ?? 'Unknown').toString(),
@@ -141,14 +151,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
           },
           rawDescription: (r['raw_description'] ?? '').toString(),
           phash: (r['phash'] ?? '').toString(),
-          isPublic: true,
+          clientKey: r['client_key'] as String?,
+          rarityScore: (r['rarity_score'] as num?)?.toDouble() ?? 50.0,
+          isPublic: (r['is_public'] as num?)?.toInt() != 0,
         );
+        if (res.cloudId != null) {
+          await StampDb.instance.markStampSynced(
+            localStampId: localId,
+            cloudId: res.cloudId!,
+            clientKey: res.clientKey,
+          );
+        }
         synced++;
       } catch (_) {}
     }
+    await StampStore.loadFromDb();
     await CloudStampService.instance.fetchExplore(forceRefresh: true);
+    await CloudStampService.instance.fetchLeaderboard(forceRefresh: true);
     if (mounted) {
-      setState(() => _status = 'Synced $synced stamps to Supabase.');
+      setState(() => _status = 'Synced $synced new stamp(s) to Supabase.');
     }
   }
 
@@ -186,64 +207,46 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final tiles = [
       (
-        icon: Icons.bar_chart_rounded,
-        title: 'Collection Stats',
-        subtitle: 'Insights & totals',
-        onTap: () => context.push('/stats'),
-      ),
-      (
         icon: Icons.memory_rounded,
         title: 'AI Model & Words',
         subtitle: 'Offline recognition',
         onTap: () => context.push('/ai-models'),
       ),
       (
+        icon: Icons.bar_chart_rounded,
+        title: 'Collection Stats',
+        subtitle: 'Rarity & score breakdown',
+        onTap: () => context.push('/stats'),
+      ),
+      (
+        icon: Icons.leaderboard_outlined,
+        title: 'Global Rankings',
+        subtitle: 'Position, tiers & quests',
+        onTap: () => context.push('/rankings'),
+      ),
+      (
         icon: Icons.cloud_upload_outlined,
         title: 'Sync to Cloud',
-        subtitle: 'Upload all stamps',
+        subtitle: 'Back up unsynced stamps',
         onTap: _syncAllToCloud,
       ),
       (
-        icon: Icons.download_outlined,
-        title: 'Export CSV',
-        subtitle: 'Save collection file',
-        onTap: _exportCsv,
-      ),
-      (
         icon: Icons.compress_rounded,
-        title: 'Test Compression',
-        subtitle: 'Compare image size',
-        onTap: _testCompression,
-      ),
-      (
-        icon: Icons.auto_fix_high_rounded,
         title: 'Compress Stamps',
-        subtitle: 'Optimize all stored',
+        subtitle: 'Convert all to WebP (≤60 KB)',
         onTap: _compressAllStamps,
       ),
       (
-        icon: Icons.explore_outlined,
-        title: 'Onboarding',
-        subtitle: 'View app tour',
-        onTap: () => context.push('/onboarding'),
+        icon: Icons.compare_rounded,
+        title: 'Test Compression',
+        subtitle: 'Compare original vs WebP',
+        onTap: _testCompression,
       ),
       (
-        icon: Icons.person_outline_rounded,
-        title: 'User Info',
-        subtitle: 'Edit your details',
-        onTap: () => context.push('/user-info'),
-      ),
-      (
-        icon: Icons.grid_view_rounded,
-        title: 'Collector Profile',
-        subtitle: 'My stamps & stats',
-        onTap: () => context.push('/profile-collections'),
-      ),
-      (
-        icon: Icons.check_circle_outline_rounded,
-        title: 'All Set',
-        subtitle: 'View ready screen',
-        onTap: () => context.push('/all-set'),
+        icon: Icons.file_download_outlined,
+        title: 'Export CSV',
+        subtitle: 'Save collection spreadsheet',
+        onTap: _exportCsv,
       ),
     ];
 
@@ -334,7 +337,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
 
-          // 4-column stats bar + 2-tab switcher (Posts | Settings)
+          // Collector Rank, Tier, Score bar & Streak banner
+          ValueListenableBuilder<CollectorProgress>(
+            valueListenable: ProgressionService.instance.progress,
+            builder: (context, prog, _) {
+              return ValueListenableBuilder<int?>(
+                valueListenable: CloudStampService.instance.myGlobalRank,
+                builder: (context, rank, _) => PassportRankBanner(
+                  progress: prog,
+                  globalRank: rank,
+                  isSelf: true,
+                  onTapRank: () => context.push('/rankings'),
+                  onTapCapture: () => context.push('/stamp-cam'),
+                ),
+              );
+            },
+          ),
+
+          // 4-column stats bar + 3-tab switcher (Posts | Passport | Settings)
           ValueListenableBuilder<List<StampPost>>(
             valueListenable: StampStore.posts,
             builder: (context, posts, _) {
@@ -365,7 +385,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                   Row(
                     children: [
-                      for (final t in [(0, 'Posts'), (1, 'Settings')])
+                      for (final t in [
+                        (0, 'Posts'),
+                        (1, 'Passport'),
+                        (2, 'Settings'),
+                      ])
                         Expanded(
                           child: InkWell(
                             onTap: () {
@@ -378,7 +402,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               decoration: BoxDecoration(
                                 color: _tab == t.$1 ? ink : Colors.white,
                                 border: Border(
-                                  left: t.$1 == 1
+                                  left: t.$1 > 0
                                       ? const BorderSide(color: line)
                                       : BorderSide.none,
                                   bottom: const BorderSide(color: line),
@@ -466,7 +490,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
             },
           ),
 
-          if (_tab == 1) ...[
+          if (_tab == 1)
+            ValueListenableBuilder<CollectorProgress>(
+              valueListenable: ProgressionService.instance.progress,
+              builder: (context, prog, _) {
+                return ValueListenableBuilder<int?>(
+                  valueListenable: CloudStampService.instance.myGlobalRank,
+                  builder: (context, rank, _) => PassportDetailView(
+                    progress: prog,
+                    globalRank: rank,
+                    isSelf: true,
+                    onOpenRankings: () => context.push('/rankings'),
+                    onCapturePressed: () => context.push('/stamp-cam'),
+                  ),
+                );
+              },
+            ),
+
+          if (_tab == 2) ...[
             // 2-column hairline grid of actions
             GridView.builder(
                 padding: EdgeInsets.zero,

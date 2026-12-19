@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/cloud_stamp_service.dart';
 import '../../widget/textured_stamp/textured_stamp.dart';
@@ -94,7 +96,21 @@ class _LoginScreenState extends State<LoginScreen> {
       }
       if (!mounted) return;
       TextInput.finishAutofillContext();
-      context.go('/permission');
+      final cam = await Permission.camera.isGranted;
+      final photos =
+          await Permission.photos.isGranted ||
+          await Permission.storage.isGranted;
+      final loc = await Permission.locationWhenInUse.isGranted;
+      final allGranted = cam && photos && loc;
+      if (!mounted) return;
+      if (allGranted) {
+        final prefs = await SharedPreferences.getInstance();
+        final done = prefs.getBool('onboarding_done') ?? false;
+        if (!mounted) return;
+        context.go(done ? '/home' : '/user-info');
+      } else {
+        context.go('/permission');
+      }
     } catch (e) {
       if (mounted) _show(_friendly(e));
     } finally {
@@ -413,7 +429,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ],
                 ),
               ),
-              if (trailing != null) trailing,
+              ?trailing,
             ],
           ),
         ),
@@ -493,7 +509,7 @@ class _FlipStampState extends State<_FlipStamp>
     await precacheImage(
       _photo(seed),
       context,
-      onError: (_, __) => loaded = false,
+      onError: (_, _) => loaded = false,
     );
     if (!mounted) return;
 

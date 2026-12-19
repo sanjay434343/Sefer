@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../widget/textured_stamp/textured_stamp.dart';
 
@@ -35,7 +36,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Future<void> _finish() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('onboarding_done', true);
-    if (mounted) context.go('/login');
+    if (!mounted) return;
+    final loggedIn = Supabase.instance.client.auth.currentSession != null;
+    context.go(loggedIn ? '/home' : '/login');
   }
 
   void _next() {
@@ -347,7 +350,7 @@ class _StampCamVisualState extends State<_StampCamVisual>
                       Image.asset(
                         photoAsset,
                         fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const ColoredBox(
+                        errorBuilder: (_, _, _) => const ColoredBox(
                           color: _line,
                           child: Icon(Icons.photo_camera_outlined, color: _ink),
                         ),

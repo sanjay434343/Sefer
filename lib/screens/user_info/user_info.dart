@@ -615,7 +615,7 @@ class _QuestionPage extends StatelessWidget {
                               width: 22,
                               height: 22,
                               fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => Icon(
+                              errorBuilder: (_, _, _) => Icon(
                                 Icons.public_rounded,
                                 size: 20,
                                 color: isSelected ? Colors.white : _ink,

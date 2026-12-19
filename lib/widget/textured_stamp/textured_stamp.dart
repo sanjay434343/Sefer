@@ -4,7 +4,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../../services/image_enhance_service.dart';
 import '../sefer_ui/sefer_ui.dart';
+
+/// Subtle optical clarity & contrast restoration filter applied over KB-tier WebP stamps.
+const ColorFilter _kOpticalClarityFilter = ColorFilter.matrix([
+  1.06, -0.02, -0.02, 0, -4,
+  -0.02, 1.06, -0.02, 0, -4,
+  -0.02, -0.02, 1.06, 0, -4,
+  0, 0, 0, 1, 0,
+]);
 
 class StampTextureDef {
   final String id;
@@ -230,65 +239,20 @@ class TexturedStamp extends StatelessWidget {
                                     style.accent.withValues(alpha: 0.08),
                                     BlendMode.softLight,
                                   ),
-                                  child: imagePath!.startsWith('http')
-                                      ? Image.network(
-                                          imagePath!,
-                                          fit: BoxFit.cover,
-                                          gaplessPlayback: true,
-                                          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-                                            if (wasSynchronouslyLoaded) return child;
-                                            return AnimatedOpacity(
-                                              opacity: frame == null ? 0.0 : 1.0,
-                                              duration: const Duration(milliseconds: 220),
-                                              curve: Curves.easeOut,
-                                              child: child,
-                                            );
-                                          },
-                                          errorBuilder: (_, _, _) => Container(
-                                            color: style.paper,
-                                            child: Center(
-                                              child: Icon(
-                                                Icons.broken_image_outlined,
-                                                size: width * 0.18,
-                                                color: style.ink.withValues(
-                                                  alpha: 0.28,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        )
-                                      : imagePath!.startsWith('assets/')
-                                          ? Image.asset(
+                                  child: ColorFiltered(
+                                    colorFilter: _kOpticalClarityFilter,
+                                    child: width >= 180 &&
+                                            !imagePath!.startsWith('assets/')
+                                        ? _EnhancedStampArtwork(
+                                            source: imagePath!,
+                                            fallbackBuilder: () =>
+                                                _buildArtworkImage(
                                               imagePath!,
-                                              fit: BoxFit.cover,
-                                              gaplessPlayback: true,
-                                              errorBuilder: (_, _, _) => Container(
-                                                color: style.paper,
-                                                child: Center(
-                                                  child: Icon(
-                                                    Icons.broken_image_outlined,
-                                                    size: width * 0.18,
-                                                    color: style.ink.withValues(alpha: 0.28),
-                                                  ),
-                                                ),
-                                              ),
-                                            )
-                                          : Image.file(
-                                              File(imagePath!),
-                                              fit: BoxFit.cover,
-                                              gaplessPlayback: true,
-                                              cacheWidth: (width * 2.5).round(),
-                                              errorBuilder: (_, _, _) => Container(
-                                                color: style.paper,
-                                                child: Center(
-                                                  child: Icon(
-                                                    Icons.broken_image_outlined,
-                                                    size: width * 0.18,
-                                                    color: style.ink.withValues(alpha: 0.28),
-                                                  ),
-                                                ),
-                                              ),
+                                              style,
                                             ),
+                                          )
+                                        : _buildArtworkImage(imagePath!, style),
+                                  ),
                                 ),
                               )
                             else
@@ -388,6 +352,54 @@ class TexturedStamp extends StatelessWidget {
       );
     }
     return stamp;
+  }
+
+  Widget _buildArtworkImage(String path, StampStyleDef style) {
+    final fallback = Container(
+      color: style.paper,
+      child: Center(
+        child: Icon(
+          Icons.broken_image_outlined,
+          size: width * 0.18,
+          color: style.ink.withValues(alpha: 0.28),
+        ),
+      ),
+    );
+    if (path.startsWith('http')) {
+      return Image.network(
+        path,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.high,
+        gaplessPlayback: true,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded) return child;
+          return AnimatedOpacity(
+            opacity: frame == null ? 0.0 : 1.0,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+            child: child,
+          );
+        },
+        errorBuilder: (_, _, _) => fallback,
+      );
+    }
+    if (path.startsWith('assets/')) {
+      return Image.asset(
+        path,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.high,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => fallback,
+      );
+    }
+    return Image.file(
+      File(path),
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.high,
+      gaplessPlayback: true,
+      cacheWidth: (width * 2.5).round(),
+      errorBuilder: (_, _, _) => fallback,
+    );
   }
 }
 
@@ -708,6 +720,61 @@ class _NetworkStampGateState extends State<_NetworkStampGate> {
           highlightColor: Colors.white,
         ),
       ),
+    );
+  }
+}
+
+/// Renders a fast fallback first, then swaps smoothly to the on-device
+/// reconstructed high-clarity WebP cached by [ImageEnhanceService].
+class _EnhancedStampArtwork extends StatefulWidget {
+  final String source;
+  final Widget Function() fallbackBuilder;
+
+  const _EnhancedStampArtwork({
+    required this.source,
+    required this.fallbackBuilder,
+  });
+
+  @override
+  State<_EnhancedStampArtwork> createState() => _EnhancedStampArtworkState();
+}
+
+class _EnhancedStampArtworkState extends State<_EnhancedStampArtwork> {
+  String? _enhancedPath;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _EnhancedStampArtwork oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source) {
+      _enhancedPath = null;
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final target = widget.source;
+    final out = await ImageEnhanceService.instance.enhance(target);
+    if (mounted && widget.source == target && out != null) {
+      setState(() => _enhancedPath = out);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enhanced = _enhancedPath;
+    if (enhanced == null) return widget.fallbackBuilder();
+    return Image.file(
+      File(enhanced),
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.high,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => widget.fallbackBuilder(),
     );
   }
 }

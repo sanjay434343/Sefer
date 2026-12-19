@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../models/stamp_post.dart';
+import '../../services/progression_service.dart';
+import '../../widget/progression_widgets/progression_widgets.dart';
 import '../../widget/stamp_grid/stamp_grid.dart';
 import '../../widget/textured_stamp/textured_stamp.dart';
 
@@ -179,6 +181,15 @@ class _CalendarScreenState extends State<CalendarScreen> {
                               ),
                             ),
                           ],
+                        ),
+                      ),
+
+                      // Streak summary banner
+                      ValueListenableBuilder<CollectorProgress>(
+                        valueListenable: ProgressionService.instance.progress,
+                        builder: (context, prog, _) => StreakBanner(
+                          progress: prog,
+                          onCapture: () => context.push('/stamp-cam'),
                         ),
                       ),
 

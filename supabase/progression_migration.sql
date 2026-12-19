@@ -1,0 +1,14 @@
+-- Deployed to Supabase project: iyxdprprqeditvlnuumz (eu-west-1, Postgres 17.12)
+-- Mirror of migrations: `sefer_core_and_security` and `revoke_public_rpc_defaults`.
+-- Inspect live schema: https://supabase.com/dashboard/project/iyxdprprqeditvlnuumz/editor
+--
+-- Key protections enabled:
+--   * public.rls_auto_enable() & public.get_my_sync_snapshot() revoked from PUBLIC/anon
+--   * anon statement_timeout=3s, authenticated statement_timeout=8s
+--   * PII isolated in owner-only public.user_private_settings (NO email/age/gender/sources on public.profiles)
+--   * Public stamps GPS rounded to 2 decimals (~1 km) via BEFORE trigger
+--   * Unique (user_id, client_key) stops duplicate stamp uploads
+--   * Server-authoritative triggers maintain likes_count, public_score, tier, streak_days & badges_count
+--   * Covering, composite, partial (WHERE is_public = true), and GIN tsvector FTS indexes
+--   * public.collector_leaderboard view WITH (security_invoker = true)
+--   * Storage bucket `stamps`: public read, 200 KB cap, webp/jpeg/png only, owner-only write/upsert/delete

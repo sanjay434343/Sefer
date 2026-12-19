@@ -79,6 +79,16 @@ class StampPost {
   final DateTime createdAt;
   final double? lat;
   final double? lng;
+  final String category;
+  final String condition;
+  final double rarityScore;
+  final String rarityTier;
+  final int copiesCount;
+  final bool isDuplicate;
+  final bool isPublic;
+  final int? cloudId;
+  final String? clientKey;
+  final DateTime? syncedAt;
   String? rawDescription;
   bool describing;
   bool liked;
@@ -99,11 +109,27 @@ class StampPost {
     required this.createdAt,
     this.lat,
     this.lng,
+    this.category = '',
+    this.condition = 'Fine',
+    this.rarityScore = 50.0,
+    this.rarityTier = 'Common',
+    this.copiesCount = 1,
+    this.isDuplicate = false,
+    this.isPublic = true,
+    this.cloudId,
+    this.clientKey,
+    this.syncedAt,
     this.rawDescription,
     this.describing = false,
     this.liked = false,
     this.likeCount = 0,
   });
+
+  /// Returns a valid category from [kCollectionCategories], inferring one if unset.
+  String get resolvedCategory {
+    if (kCollectionCategories.contains(category)) return category;
+    return inferCategoryFromDescription('$subject ${rawDescription ?? ''}');
+  }
 
   /// Extracts the `setting:` label from [raw] if present.
   static String extractSettingLocation(String? raw) {
@@ -134,10 +160,11 @@ class StampPost {
       'subject': resolvedSubject,
       'country': country,
       'year': resolvedYear,
-      'condition': 'Fine',
-      'copies_count': 1,
-      'rarity_tier': 'Common',
-      'rarity_score': 50,
+      'condition': condition,
+      'copies_count': copiesCount,
+      'rarity_tier': rarityTier,
+      'rarity_score': rarityScore,
+      'category': resolvedCategory,
       'style_id': styleId,
       'texture_id': textureId,
       'denomination': '$val',
@@ -175,6 +202,20 @@ class StampStore {
         createdAt: DateTime.fromMillisecondsSinceEpoch(r['created_at'] as int),
         lat: (r['lat'] as num?)?.toDouble(),
         lng: (r['lng'] as num?)?.toDouble(),
+        category: (r['category'] ?? '').toString(),
+        condition: (r['condition'] ?? 'Fine').toString(),
+        rarityScore: (r['rarity_score'] as num?)?.toDouble() ??
+            (r['rarity'] as num?)?.toDouble() ??
+            50.0,
+        rarityTier: (r['rarity_tier'] ?? 'Common').toString(),
+        copiesCount: (r['copies_count'] as num?)?.toInt() ?? 1,
+        isDuplicate: r['duplicate_of'] != null,
+        isPublic: (r['is_public'] as num?)?.toInt() != 0,
+        cloudId: (r['cloud_id'] as num?)?.toInt(),
+        clientKey: r['client_key'] as String?,
+        syncedAt: (r['synced_at'] as num?) != null
+            ? DateTime.fromMillisecondsSinceEpoch((r['synced_at'] as num).toInt())
+            : null,
         rawDescription: r['raw_description'] as String?,
       );
     }).toList();
@@ -190,12 +231,15 @@ class StampStore {
         'subject': post.subject,
         'country': post.country,
         'year': post.year,
+        'category': post.category,
+        'condition': post.condition,
       },
       imagePath: post.imagePath,
       rawDescription: post.rawDescription,
       embedding: null,
       inkColor: post.ink.toARGB32(),
       postageVal: post.val,
+      isPublic: post.isPublic,
     );
   }
 

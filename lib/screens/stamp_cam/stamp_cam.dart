@@ -13,6 +13,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../db/stamp_db.dart';
 import '../../models/stamp_post.dart';
+import '../../services/progression_service.dart';
 import '../../widget/textured_stamp/textured_stamp.dart';
 import '../review/review.dart';
 
@@ -81,7 +82,8 @@ enum _ParticleKind { chad, spark, dust, ring }
 
 class _Particle {
   final _ParticleKind kind;
-  double x, y, vx, vy, g, r, vr, s, life;
+  double x, y, vx, vy, g, vr, s, life;
+  double r = 0;
   final double maxLife;
 
   _Particle({
@@ -91,7 +93,6 @@ class _Particle {
     this.vx = 0,
     this.vy = 0,
     this.g = 0,
-    this.r = 0,
     this.vr = 0,
     this.s = 3,
     required this.life,
@@ -605,7 +606,12 @@ class _StampCamScreenState extends State<StampCamScreen> with TickerProviderStat
         try {
           final compressed = await _channel.invokeMethod<String>(
             'compressImage',
-            {'path': savedPath, 'quality': 80},
+            {
+              'path': savedPath,
+              'quality': 76,
+              'maxDim': 512,
+              'maxBytes': 60 * 1024,
+            },
           );
           if (compressed != null && compressed.isNotEmpty) {
             savedPath = compressed;
@@ -628,7 +634,12 @@ class _StampCamScreenState extends State<StampCamScreen> with TickerProviderStat
     try {
       final compressed = await _channel.invokeMethod<String>(
         'compressImage',
-        {'path': path, 'quality': 80},
+        {
+          'path': path,
+          'quality': 76,
+          'maxDim': 512,
+          'maxBytes': 60 * 1024,
+        },
       );
       if (compressed != null && compressed.isNotEmpty) {
         path = compressed;
@@ -1356,7 +1367,7 @@ class _StampCamScreenState extends State<StampCamScreen> with TickerProviderStat
 
               if (_noteText != null)
                 Positioned(
-                  top: MediaQuery.of(context).padding.top + 62,
+                  top: MediaQuery.of(context).padding.top + 100,
                   left: 24,
                   right: 24,
                   child: Center(
@@ -1375,6 +1386,77 @@ class _StampCamScreenState extends State<StampCamScreen> with TickerProviderStat
                     ),
                   ),
                 ),
+
+              // Active Quest & Streak pill (non-obstructive translucent strip)
+              Positioned(
+                top: MediaQuery.of(context).padding.top + 58,
+                left: 16,
+                right: 16,
+                child: ValueListenableBuilder<CollectorProgress>(
+                  valueListenable: ProgressionService.instance.progress,
+                  builder: (context, prog, _) {
+                    final q = prog.primaryQuest;
+                    final label = q == null
+                        ? 'Mint a stamp to earn points'
+                        : (q.completed
+                              ? 'Daily goal complete · Keep collecting!'
+                              : 'Quest: ${q.title} (+${q.points} pts)');
+                    return Center(
+                      child: IgnorePointer(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0x9914100C),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.18),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (prog.currentStreak > 0) ...[
+                                Text(
+                                  '${prog.currentStreak}d',
+                                  style: const TextStyle(
+                                    fontFamily: 'monospace',
+                                    color: _accColor,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                Container(
+                                  width: 1,
+                                  height: 11,
+                                  margin: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  color: Colors.white24,
+                                ),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: _inkColor,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
 
               // Header
               Positioned(

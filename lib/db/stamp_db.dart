@@ -4,10 +4,13 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../config/supabase_config.dart';
 import '../services/rarity_service.dart';
+import '../services/supabase_gateway.dart';
 
 class VectorHit {
   final int stampId;
@@ -64,13 +67,36 @@ class StampDb {
     final dbPath = await getDatabasesPath();
     _db = await openDatabase(
       p.join(dbPath, _dbFileName),
-      version: 4,
+      version: 6,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
       onOpen: (db) async {
         try {
           await db.execute('ALTER TABLE stamps ADD COLUMN category TEXT');
         } catch (_) {}
+        try {
+          await db.execute(
+            'ALTER TABLE stamps ADD COLUMN is_public INTEGER NOT NULL DEFAULT 1',
+          );
+        } catch (_) {}
+        try {
+          await db.execute('ALTER TABLE stamps ADD COLUMN cloud_id INTEGER');
+        } catch (_) {}
+        try {
+          await db.execute('ALTER TABLE stamps ADD COLUMN client_key TEXT');
+        } catch (_) {}
+        try {
+          await db.execute('ALTER TABLE stamps ADD COLUMN synced_at INTEGER');
+        } catch (_) {}
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS quest_claims (
+            quest_id TEXT PRIMARY KEY,
+            period_key TEXT NOT NULL,
+            title TEXT NOT NULL,
+            points INTEGER NOT NULL,
+            claimed_at INTEGER NOT NULL
+          )
+        ''');
         await db.execute('''
           CREATE TABLE IF NOT EXISTS user_profile (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -128,26 +154,28 @@ class StampDb {
     } catch (_) {}
   }
 
-  /// Checks whether [username] (case-insensitive) is available for the current user.
+  /// Checks whether [username] (case-insensitive) is available via indexed RPC.
   Future<bool> isUsernameAvailable(String username) async {
     final clean = username.trim().toLowerCase();
     if (clean.isEmpty) return false;
     final client = Supabase.instance.client;
-    if (client.auth.currentSession != null) {
-      try {
-        final rows = await client
-            .from('profiles')
-            .select('id')
-            .ilike('username', clean)
-            .neq('id', client.auth.currentUser!.id)
-            .limit(1);
-        return (rows as List).isEmpty;
-      } catch (_) {}
-    }
+    try {
+      final res = await SupabaseGateway.instance.runRead<dynamic>(
+        key: 'check_username_$clean',
+        action: () => client.rpc(
+          'check_username_available',
+          params: {'p_username': clean},
+        ),
+        maxRetries: 1,
+      );
+      if (res is bool) return res;
+    } catch (_) {}
     return true;
   }
 
-  /// Saves the user's profile locally in SQLite and updates Supabase metadata/profile.
+  /// Saves profile locally, writes ONLY public display columns to `profiles`,
+  /// and isolates PII (`sources`, `age_group`, `gender`) inside owner-only
+  /// `user_private_settings`. Skips re-uploading unchanged avatars.
   Future<void> saveUserProfile({
     required String name,
     required String username,
@@ -173,52 +201,84 @@ class StampDb {
 
     final client = Supabase.instance.client;
     if (client.auth.currentSession != null) {
+      final uid = client.auth.currentUser!.id;
       String? avatarUrl;
       if (avatarPath != null && avatarPath.isNotEmpty) {
-        try {
+        if (avatarPath.startsWith('http')) {
+          avatarUrl = avatarPath;
+        } else {
+          final prefs = await SharedPreferences.getInstance();
+          final lastKey = 'last_uploaded_avatar_$uid';
           final file = File(avatarPath);
           if (await file.exists()) {
-            final bytes = await file.readAsBytes();
-            final storagePath = 'avatars/${client.auth.currentUser!.id}.jpg';
-            await client.storage
-                .from('stamps')
-                .uploadBinary(
-                  storagePath,
-                  bytes,
-                  fileOptions: const FileOptions(
-                    upsert: true,
-                    contentType: 'image/jpeg',
-                  ),
+            final sig =
+                '${file.path}:${await file.length()}:${(await file.lastModified()).millisecondsSinceEpoch}';
+            if (prefs.getString(lastKey) != sig) {
+              try {
+                final bytes = await file.readAsBytes();
+                final isWebp = avatarPath.toLowerCase().endsWith('.webp');
+                final ext = isWebp ? 'webp' : 'jpg';
+                final contentType = isWebp ? 'image/webp' : 'image/jpeg';
+                final storagePath = 'avatars/$uid.$ext';
+                await SupabaseGateway.instance.runStorage(
+                  action: () => client.storage
+                      .from(SupabaseConfig.stampsBucket)
+                      .uploadBinary(
+                        storagePath,
+                        bytes,
+                        fileOptions: FileOptions(
+                          upsert: true,
+                          contentType: contentType,
+                          cacheControl: '31536000',
+                        ),
+                      ),
                 );
-            final baseUrl = client.storage
-                .from('stamps')
-                .getPublicUrl(storagePath);
-            avatarUrl = '$baseUrl?v=${DateTime.now().millisecondsSinceEpoch}';
+                final baseUrl = client.storage
+                    .from(SupabaseConfig.stampsBucket)
+                    .getPublicUrl(storagePath);
+                avatarUrl = '$baseUrl?v=${DateTime.now().millisecondsSinceEpoch}';
+                await prefs.setString(lastKey, sig);
+              } catch (_) {}
+            }
           }
-        } catch (_) {}
+        }
       }
       try {
-        await client.auth.updateUser(
-          UserAttributes(
-            data: {
-              'full_name': cleanName,
-              'username': cleanUser,
-              'avatar_url': ?avatarUrl,
-            },
+        await SupabaseGateway.instance.runWrite(
+          action: () => client.auth.updateUser(
+            UserAttributes(
+              data: {
+                'full_name': cleanName,
+                'username': cleanUser,
+                'avatar_url': ?avatarUrl,
+              },
+            ),
           ),
         );
       } catch (_) {}
+      // Public display profile ONLY — zero demographic PII columns here.
       try {
-        await client.from('profiles').upsert({
-          'id': client.auth.currentUser!.id,
-          'full_name': cleanName,
-          'username': cleanUser,
-          'sources': sources,
-          'age_group': ageGroup,
-          'gender': gender,
-          'avatar_url': ?avatarUrl,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        });
+        await SupabaseGateway.instance.runWrite(
+          action: () => client.from('profiles').upsert({
+            'id': uid,
+            'full_name': cleanName,
+            'username': cleanUser,
+            'avatar_url': ?avatarUrl,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          }),
+        );
+      } catch (_) {}
+      // Strictly owner-only demographic PII table.
+      try {
+        await SupabaseGateway.instance.runWrite(
+          action: () => client.from('user_private_settings').upsert({
+            'user_id': uid,
+            'sources': sources,
+            'age_group': ageGroup,
+            'gender': gender,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          }),
+        );
       } catch (_) {}
     }
   }
@@ -239,6 +299,10 @@ class StampDb {
         perforation TEXT,
         condition_guess TEXT,
         category TEXT,
+        is_public INTEGER NOT NULL DEFAULT 1,
+        cloud_id INTEGER,
+        client_key TEXT,
+        synced_at INTEGER,
         style_id TEXT,
         texture_id TEXT,
         phash TEXT,
@@ -323,6 +387,16 @@ class StampDb {
       )
     ''');
 
+    await db.execute('''
+      CREATE TABLE quest_claims (
+        quest_id TEXT PRIMARY KEY,
+        period_key TEXT NOT NULL,
+        title TEXT NOT NULL,
+        points INTEGER NOT NULL,
+        claimed_at INTEGER NOT NULL
+      )
+    ''');
+
     await _createIndexesAndFts(db);
   }
 
@@ -377,6 +451,33 @@ class StampDb {
       try {
         await db.execute('ALTER TABLE stamps ADD COLUMN category TEXT');
       } catch (_) {}
+    }
+    if (oldVersion < 5) {
+      try {
+        await db.execute(
+          'ALTER TABLE stamps ADD COLUMN is_public INTEGER NOT NULL DEFAULT 1',
+        );
+      } catch (_) {}
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS quest_claims (
+          quest_id TEXT PRIMARY KEY,
+          period_key TEXT NOT NULL,
+          title TEXT NOT NULL,
+          points INTEGER NOT NULL,
+          claimed_at INTEGER NOT NULL
+        )
+      ''');
+    }
+    if (oldVersion < 6) {
+      for (final sql in const [
+        'ALTER TABLE stamps ADD COLUMN cloud_id INTEGER',
+        'ALTER TABLE stamps ADD COLUMN client_key TEXT',
+        'ALTER TABLE stamps ADD COLUMN synced_at INTEGER',
+      ]) {
+        try {
+          await db.execute(sql);
+        } catch (_) {}
+      }
     }
   }
 
@@ -587,6 +688,7 @@ class StampDb {
     required int inkColor,
     required int postageVal,
     String? phash,
+    bool isPublic = true,
   }) async {
     final db = await database;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -613,6 +715,7 @@ class StampDb {
       'perforation': metadata['perforation'] ?? 'perforated',
       'condition_guess': condition,
       'category': metadata['category'] ?? '',
+      'is_public': isPublic ? 1 : 0,
       'style_id': metadata['style_id'] ?? 'cream_classic',
       'texture_id': metadata['texture_id'] ?? 'fine_grain',
       'phash': phash ?? '',
@@ -724,7 +827,8 @@ class StampDb {
       SELECT u.id AS user_stamp_id, u.stamp_id, u.condition, u.duplicate_of,
              u.copies_count, u.ink_color, u.postage_val, u.rarity, u.variant, u.created_at,
              s.image_path, s.raw_description, s.subject, s.country, s.year, s.denomination,
-             s.colors, s.visible_text, s.perforation, s.print_run, s.category, s.style_id, s.texture_id,
+             s.colors, s.visible_text, s.perforation, s.print_run, s.category, s.is_public,
+             s.cloud_id, s.client_key, s.synced_at, s.style_id, s.texture_id,
              r.score AS rarity_score, r.tier AS rarity_tier, r.confidence, r.breakdown_json
       FROM user_stamps u
       JOIN stamps s ON u.stamp_id = s.id
@@ -895,6 +999,81 @@ class StampDb {
     });
   }
 
+  // ---- Sync Tracking (prevents duplicate cloud uploads) ----
+  Future<void> markStampSynced({
+    required int localStampId,
+    required int cloudId,
+    required String clientKey,
+  }) async {
+    final db = await database;
+    await db.update(
+      'stamps',
+      {
+        'cloud_id': cloudId,
+        'client_key': clientKey,
+        'synced_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'id = ?',
+      whereArgs: [localStampId],
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getUnsyncedStamps({
+    int limit = 200,
+  }) async {
+    final db = await database;
+    return db.rawQuery(
+      '''
+      SELECT u.id AS user_stamp_id, u.stamp_id, u.condition, u.duplicate_of,
+             u.copies_count, u.ink_color, u.postage_val, u.rarity, u.variant, u.created_at,
+             s.image_path, s.raw_description, s.subject, s.country, s.year, s.denomination,
+             s.colors, s.phash, s.category, s.is_public, s.cloud_id, s.client_key,
+             s.style_id, s.texture_id, r.score AS rarity_score
+      FROM user_stamps u
+      JOIN stamps s ON u.stamp_id = s.id
+      LEFT JOIN rarity_scores r ON s.id = r.stamp_id
+      WHERE u.duplicate_of IS NULL AND (s.cloud_id IS NULL OR s.synced_at IS NULL)
+      ORDER BY u.id ASC
+      LIMIT ?
+      ''',
+      [limit],
+    );
+  }
+
+  // ---- Quests ----
+  Future<Set<String>> getClaimedQuestIds() async {
+    final db = await database;
+    final rows = await db.query('quest_claims', columns: ['quest_id']);
+    return rows
+        .map((r) => (r['quest_id'] ?? '').toString())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+  }
+
+  Future<int> getTotalClaimedQuestPoints() async {
+    final db = await database;
+    return Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COALESCE(SUM(points), 0) FROM quest_claims'),
+        ) ??
+        0;
+  }
+
+  Future<void> claimQuest({
+    required String questId,
+    required String periodKey,
+    required String title,
+    required int points,
+  }) async {
+    final db = await database;
+    await db.insert('quest_claims', {
+      'quest_id': questId,
+      'period_key': periodKey,
+      'title': title,
+      'points': points,
+      'claimed_at': DateTime.now().millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
   // ---- Stats ----
   Future<Map<String, dynamic>> getStats() async {
     final db = await database;
@@ -966,6 +1145,7 @@ class StampDb {
     await db.delete('rarity_scores');
     await db.delete('embeddings');
     await db.delete('user_stamps');
+    await db.delete('quest_claims');
     await db.delete('stamps');
   }
 }

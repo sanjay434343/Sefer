@@ -1,0 +1,37 @@
+SEFER LAUNCH FILM — ELEVENLABS v3 VOICEOVER SCRIPT (27.0s @ 132 BPM)
+Model Required: Eleven v3 (`eleven_v3`) — NOTE: Audio tags MUST use square brackets `[tag]`, NOT `{tag}`, and require Eleven v3 (Turbo v2.5 / Multilingual v2 will read bracket text aloud).
+Recommended Voice: Female, warm & crisp modern editorial (Rachel / Jessica / Sarah / Aria)
+
+=== TIMECODED CUE SHEET ===
+
+[00:00.15 - 00:02.40] (Act 1: Hero Hook)
+[curious] What if every real moment... [light chuckle] became a collectible stamp?
+
+[00:02.75 - 00:05.80] (Act 2 & 3: Animated Splash + Private On-Device AI)
+[warmly] Meet Sefer — [confident] your private, on-device passport for the real world.
+
+[00:06.20 - 00:10.50] (Act 3 & 4: Sefer Cam + Texture & Rarity)
+[excited] Step outside, point Sefer Cam... [pause] and mint unique finds with real texture and rarity.
+
+[00:11.30 - 00:15.10] (Act 5: Unique Collection Grid)
+[cheerfully] Every stamp gets scored and sorted — [brightly] rare pieces, color palettes, even look-alikes.
+
+[00:15.60 - 00:19.50] (Act 6: Archive + Explore Outdoors Map)
+[warmly] Pin memories across your map, and explore treasures shared by collectors outdoors.
+
+[00:20.10 - 00:23.80] (Act 7: Counter-Scrolling 20-Stamp Passport Wall)
+[playfully] Stop scrolling highlight reels. [confident] Collect the world you actually live in.
+
+[00:24.30 - 00:26.40] (Act 8: Finale CTA)
+[smiling, warmly] Sefer. [pause] Collect the ordinary.
+
+
+=== COPY-PASTE BLOCK FOR ELEVENLABS v3 STUDIO (NO TIMESTAMPS) ===
+
+[curious] What if every real moment... [light chuckle] became a collectible stamp?
+[warmly] Meet Sefer — [confident] your private, on-device passport for the real world.
+[excited] Step outside, point Sefer Cam... [pause] and mint unique finds with real texture and rarity.
+[cheerfully] Every stamp gets scored and sorted — [brightly] rare pieces, color palettes, even look-alikes.
+[warmly] Pin memories across your map, and explore treasures shared by collectors outdoors.
+[playfully] Stop scrolling highlight reels. [confident] Collect the world you actually live in.
+[smiling, warmly] Sefer. [pause] Collect the ordinary.

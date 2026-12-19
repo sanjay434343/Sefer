@@ -35,6 +35,30 @@ class MainActivity : FlutterActivity() {
                 }
             })
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.example.sefer/security")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "inspectDevice" -> {
+                        worker.execute {
+                            try {
+                                val report = SecurityGuard.inspect(this)
+                                mainHandler.post { result.success(report) }
+                            } catch (e: Exception) {
+                                mainHandler.post { result.error("SECURITY_ERROR", e.message, null) }
+                            }
+                        }
+                    }
+                    "setSecureScreen" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        mainHandler.post {
+                            SecurityGuard.setSecureScreen(this, enabled)
+                            result.success(null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.example.sefer/embedding")
             .setMethodCallHandler { call, result ->
                 fun runJob(job: () -> String) {
@@ -61,6 +85,12 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "deleteModel" -> runJob { tool.deleteModel() }
+                    "checkPackageStatus" -> {
+                        val files = filesDir.listFiles()?.map { it.name.lowercase() } ?: emptyList()
+                        val hasModel = files.any { it.endsWith(".tflite") || it.endsWith(".onnx") || it.endsWith(".bin") || it.contains("model") }
+                        val hasWords = files.any { it.contains("word") || it.contains("vocab") || it.contains("label") || it.endsWith(".json") || it.endsWith(".txt") }
+                        result.success(mapOf("model" to hasModel, "words" to hasWords))
+                    }
                     "prewarm" -> runJob { tool.prewarm() }
                     "selfTest" -> runJob { tool.selfTest() }
                     "describeImage" -> {
@@ -91,16 +121,33 @@ class MainActivity : FlutterActivity() {
                     }
                     "compressImage" -> {
                         val path = call.argument<String>("path")
-                        val quality = call.argument<Int>("quality") ?: 80
+                        val quality = call.argument<Int>("quality") ?: 76
+                        val maxDim = call.argument<Int>("maxDim") ?: 512
+                        val maxBytes = call.argument<Int>("maxBytes") ?: (60 * 1024)
                         if (path == null) {
                             result.error("INVALID_ARGS", "Missing 'path'", null)
                         } else {
                             worker.execute {
                                 try {
-                                    val outPath = compressor.compressImage(path, quality)
+                                    val outPath = compressor.compressImage(path, quality, maxDim, maxBytes)
                                     mainHandler.post { result.success(outPath) }
                                 } catch (e: Exception) {
                                     mainHandler.post { result.error("COMPRESS_ERROR", e.message, null) }
+                                }
+                            }
+                        }
+                    }
+                    "enhanceImage" -> {
+                        val path = call.argument<String>("path")
+                        if (path == null) {
+                            result.error("INVALID_ARGS", "Missing 'path'", null)
+                        } else {
+                            worker.execute {
+                                try {
+                                    val outPath = compressor.enhanceImage(path)
+                                    mainHandler.post { result.success(outPath) }
+                                } catch (e: Exception) {
+                                    mainHandler.post { result.error("ENHANCE_ERROR", e.message, null) }
                                 }
                             }
                         }

@@ -4,6 +4,8 @@ import 'package:hugeicons/hugeicons.dart';
 
 import '../../db/stamp_db.dart';
 import '../../models/stamp_post.dart';
+import '../../services/progression_service.dart';
+import '../../widget/progression_widgets/progression_widgets.dart';
 import '../../widget/stamp_reveal/stamp_reveal.dart';
 import '../../widget/textured_stamp/textured_stamp.dart';
 
@@ -131,6 +133,17 @@ class _CollectionScreenState extends State<CollectionScreen> {
   void initState() {
     super.initState();
     _loadCounts();
+    StampStore.posts.addListener(_onPostsChanged);
+  }
+
+  void _onPostsChanged() {
+    _loadCounts();
+  }
+
+  @override
+  void dispose() {
+    StampStore.posts.removeListener(_onPostsChanged);
+    super.dispose();
   }
 
   Future<void> _loadCounts() async {
@@ -195,89 +208,243 @@ class _CollectionScreenState extends State<CollectionScreen> {
           ),
         ],
       ),
-      body: GridView.builder(
-        padding: const EdgeInsets.only(bottom: 108),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          crossAxisSpacing: 0,
-          mainAxisSpacing: 0,
-          childAspectRatio: 0.88,
-        ),
-        itemCount: _categories.length,
-        itemBuilder: (context, i) {
-          final cat = _categories[i];
-          final isLeft = i.isEven;
-          final count = _counts[cat.id] ?? 0;
-
-          return StampReveal(
-            index: i,
-            child: InkWell(
-              onTap: () =>
-                  context.push('/collection/${cat.id}', extra: cat.title),
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
+      body: ValueListenableBuilder<CollectorProgress>(
+        valueListenable: ProgressionService.instance.progress,
+        builder: (context, prog, _) {
+          final quest = prog.primaryQuest;
+          return Column(
+            children: [
+              // Editorial Atlas Mastery Header
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
                   border: Border(
-                    top: i < 2
-                        ? const BorderSide(color: _borderColor)
-                        : BorderSide.none,
-                    right: isLeft
-                        ? const BorderSide(color: _borderColor)
-                        : BorderSide.none,
-                    bottom: const BorderSide(color: _borderColor),
+                    top: BorderSide(color: _borderColor),
+                    bottom: BorderSide(color: _borderColor),
                   ),
                 ),
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _FolderPocket(
-                      index: i,
-                      icon: cat.icon,
-                      accent: cat.accent,
-                      stamps: _grouped[cat.id] ?? const [],
-                    ),
-                    const SizedBox(height: 14),
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Flexible(
-                          child: Text(
-                            cat.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: _inkColor,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                            ),
+                        Text(
+                          '${prog.unlockedCategories} / ${kCollectionCategories.length} Categories Unlocked',
+                          style: const TextStyle(
+                            color: _inkColor,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEAE7DF),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            '$count',
-                            style: TextStyle(
-                              color: _inkColor.withValues(alpha: 0.7),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
+                        Text(
+                          '${prog.masteredCategories} Mastered',
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: _inkColor.withValues(alpha: 0.58),
                           ),
                         ),
                       ],
                     ),
+                    const SizedBox(height: 7),
+                    LinearProgressIndicator(
+                      value: (prog.unlockedCategories /
+                              kCollectionCategories.length)
+                          .clamp(0.0, 1.0),
+                      minHeight: 4,
+                      backgroundColor: _bgColor,
+                      color: const Color(0xFF2E7D4F),
+                    ),
+                    if (quest != null && !quest.completed) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Quest: ${quest.title} (+${quest.points} pts)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: _inkColor.withValues(alpha: 0.72),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: () => context.push('/stamp-cam'),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              color: _inkColor,
+                              child: const Text(
+                                'Capture',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
-            ),
+              Expanded(
+                child: GridView.builder(
+                  padding: const EdgeInsets.only(bottom: 108),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    crossAxisSpacing: 0,
+                    mainAxisSpacing: 0,
+                    childAspectRatio: 0.80,
+                  ),
+                  itemCount: _categories.length,
+                  itemBuilder: (context, i) {
+                    final cat = _categories[i];
+                    final isLeft = i.isEven;
+                    final count = _counts[cat.id] ?? 0;
+                    final mastery = cat.id == 'All'
+                        ? null
+                        : prog.masteryFor(cat.id);
+                    final masteryColor = mastery == null
+                        ? _inkColor
+                        : categoryMasteryColor(mastery.tier);
+
+                    return StampReveal(
+                      index: i,
+                      child: InkWell(
+                        onTap: () => context.push(
+                          '/collection/${cat.id}',
+                          extra: cat.title,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                          decoration: BoxDecoration(
+                            border: Border(
+                              top: BorderSide.none,
+                              right: isLeft
+                                  ? const BorderSide(color: _borderColor)
+                                  : BorderSide.none,
+                              bottom: const BorderSide(color: _borderColor),
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              _FolderPocket(
+                                index: i,
+                                icon: cat.icon,
+                                accent: cat.accent,
+                                stamps: _grouped[cat.id] ?? const [],
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      cat.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: _inkColor,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFEAE7DF),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      '$count',
+                                      style: TextStyle(
+                                        color: _inkColor.withValues(alpha: 0.7),
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (mastery != null) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: masteryColor.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                        border: Border.all(
+                                          color: masteryColor.withValues(
+                                            alpha: 0.4,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        mastery.tierLabel.toUpperCase(),
+                                        style: TextStyle(
+                                          fontSize: 8.5,
+                                          letterSpacing: 0.8,
+                                          fontWeight: FontWeight.w700,
+                                          color: masteryColor,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      mastery.tier == CategoryMasteryTier.master
+                                          ? 'MAX'
+                                          : '${mastery.count}/${mastery.nextTarget}',
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 9.5,
+                                        color: _inkColor.withValues(alpha: 0.5),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                LinearProgressIndicator(
+                                  value: mastery.progressToNext,
+                                  minHeight: 3,
+                                  backgroundColor: const Color(0xFFEAE7DF),
+                                  color: masteryColor,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
           );
         },
       ),
